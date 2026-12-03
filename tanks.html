@@ -963,6 +963,46 @@ async function undoCarePay(payId) {
   await loadTanks(); renderTankOverview(); renderCarePay();
 }
 
+
+/* ---------- Ảnh cho sinh vật / thiết bị ---------- */
+const ASSET_BUCKET = "tank-assets";
+async function resizeImage(file, maxSide = 1600, quality = 0.85) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+    const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise(ok => c.toBlob(b => ok(b), "image/jpeg", quality));
+  } finally { URL.revokeObjectURL(url); }
+}
+async function uploadAssetImage(file, tankId) {
+  const blob = await resizeImage(file);
+  if (!blob) throw new Error("Không đọc được ảnh");
+  const path = `${tankId}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.jpg`;
+  const up = await sb.storage.from(ASSET_BUCKET).upload(path, blob, { contentType: "image/jpeg", upsert: false });
+  if (up.error) throw up.error;
+  return sb.storage.from(ASSET_BUCKET).getPublicUrl(path).data.publicUrl;
+}
+async function removeAssetImage(url) {
+  if (!url) return;
+  const i = url.indexOf("/" + ASSET_BUCKET + "/");
+  if (i < 0) return;
+  try { await sb.storage.from(ASSET_BUCKET).remove([decodeURIComponent(url.slice(i + ASSET_BUCKET.length + 2).split("?")[0])]); } catch (e) { console.warn(e); }
+}
+function openLightbox(url) {
+  let o = document.getElementById("imgLightbox");
+  if (o) o.remove();
+  o = document.createElement("div"); o.id = "imgLightbox";
+  o.style.cssText = "position:fixed; inset:0; background:rgba(8,12,18,.93); z-index:99999; display:flex; align-items:center; justify-content:center; cursor:zoom-out;";
+  o.innerHTML = `<img src="${url}" style="max-width:96vw; max-height:94vh; object-fit:contain; border-radius:6px; box-shadow:0 8px 40px #000a;">
+    <div style="position:absolute; top:14px; right:18px; display:flex; gap:10px; align-items:center;"><a href="${url}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:#fff; font-size:13px; background:#ffffff22; padding:7px 12px; border-radius:8px; text-decoration:none;">↗ Mở ảnh gốc</a><span style="color:#fff; font-size:26px; line-height:1; padding:2px 10px; background:#ffffff22; border-radius:8px;">✕</span></div>`;
+  const close = () => { o.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = e => { if (e.key === "Escape") close(); };
+  o.addEventListener("click", close); document.addEventListener("keydown", onKey);
+  document.body.appendChild(o);
+}
+
 /* ============================================================
    TÀI CHÍNH BỂ — phần cứng, sinh vật con mẹ, frag bán ra, % hoà vốn
    ============================================================ */
@@ -1045,28 +1085,44 @@ async function renderTankFinance() {
     const c = KIND_CFG[kind];
     const liv = kind === "coral";   // chỉ san hô có thống kê frag
     const hasStatus = kind === "coral" || kind === "fish";
+    const showAge = kind !== "consumable";
+    const ageCell = x => {
+      if (!showAge) return "";
+      if (!x.bought_at) return `<td class="text-mute">—</td>`;
+      const days = Math.floor((new Date(new Date().toDateString()) - new Date(x.bought_at + "T00:00:00")) / 86400000);
+      if (days < 0) return `<td class="text-mute">Chưa tới ngày</td>`;
+      const y = Math.floor(days / 365), mo = Math.floor((days % 365) / 30), d = (days % 365) % 30;
+      const long = days >= 30 ? (y ? y + " năm " : "") + (mo ? mo + " tháng " : "") + (d ? d + " ngày" : "") : "";
+      const gone = hasStatus && x.status && x.status !== "active";
+      return `<td style="white-space:nowrap; ${gone ? "color:var(--text-mute);" : ""}"><b>${days === 0 ? "Hôm nay" : days + " ngày"}</b>${long ? `<div class="text-mute" style="font-size:11px;">${long.trim()}</div>` : ""}${gone ? `<div class="text-mute" style="font-size:10.5px;">${x.status === "dead" ? "(đã chết)" : "(đã bán)"}</div>` : ""}</td>`;
+    };
     return `
-    <div class="table-scroll"><table style="margin-top:6px;"><thead><tr><th>${c.title}</th><th>SL</th><th>${c.costLabel}</th><th>${c.dateLabel}</th>${liv ? "<th>Frag đã bán</th><th>Doanh thu frag</th><th>Lãi / lỗ con này</th>" : ""}${hasStatus ? "<th>Tình trạng</th>" : ""}<th></th></tr></thead>
+    <div class="table-scroll"><table style="margin-top:6px;"><thead><tr><th style="width:56px;">Ảnh</th><th>${c.title}</th><th>SL</th><th>${c.costLabel}</th><th>${c.dateLabel}</th>${showAge ? "<th>Đã nuôi / dùng</th>" : ""}<th>Nguồn gốc</th>${liv ? "<th>Frag đã bán</th><th>Doanh thu frag</th><th>Lãi / lỗ con này</th>" : ""}${hasStatus ? "<th>Tình trạng</th>" : ""}<th></th></tr></thead>
     <tbody>${arr.length ? arr.map(x => `<tr>
-      <td>${esc(x.name)}${x.note ? `<div class="text-mute" style="font-size:11px;">${esc(x.note)}</div>` : ""}</td><td>${Number(x.qty)}</td><td>${formatVND(x.cost)}</td><td>${x.bought_at ? formatDate(x.bought_at) : "—"}</td>
+      <td>${x.image_url ? `<img class="asset-img" src="${esc(x.image_url)}" data-full="${esc(x.image_url)}" loading="lazy" style="width:46px; height:46px; object-fit:cover; border-radius:8px; cursor:zoom-in; display:block; border:1px solid #e3e8ee;">` : `<span class="text-mute">—</span>`}</td>
+      <td>${esc(x.name)}${x.note ? `<div class="text-mute" style="font-size:11px;">${esc(x.note)}</div>` : ""}</td><td>${Number(x.qty)}</td><td>${formatVND(x.cost)}</td><td>${x.bought_at ? formatDate(x.bought_at) : "—"}</td>${ageCell(x)}<td>${x.origin ? esc(x.origin) : "—"}</td>
       ${liv ? (() => { const st = byAsset[x.id] || { q: 0, v: 0 }; const pf = st.v - Number(x.cost || 0); return `<td>${st.q || "—"}</td><td>${st.v ? formatVND(st.v) : "—"}</td><td style="font-weight:700; color:${pf >= 0 ? "#16a34a" : "#c2410c"};">${(pf >= 0 ? "+" : "−") + formatVND(Math.abs(pf))}</td>`; })() : ""}
       ${hasStatus ? `<td><select class="asset-status" data-id="${x.id}" style="width:auto;"><option value="active" ${x.status === "active" ? "selected" : ""}>Còn nuôi</option><option value="dead" ${x.status === "dead" ? "selected" : ""}>Đã chết</option><option value="sold" ${x.status === "sold" ? "selected" : ""}>Đã bán</option></select></td>` : ""}
-      <td style="white-space:nowrap;"><span class="asset-edit" data-id="${x.id}" style="cursor:pointer; margin-right:10px;" title="Sửa">✎</span><span class="asset-del" data-id="${x.id}" style="cursor:pointer; color:var(--danger);" title="Xoá">✕</span></td></tr>`).join("") : `<tr><td colspan="9" class="text-mute">Chưa có.</td></tr>`}</tbody></table></div>
+      <td style="white-space:nowrap;"><span class="asset-edit" data-id="${x.id}" style="cursor:pointer; margin-right:10px;" title="Sửa">✎</span><span class="asset-del" data-id="${x.id}" style="cursor:pointer; color:var(--danger);" title="Xoá">✕</span></td></tr>`).join("") : `<tr><td colspan="12" class="text-mute">Chưa có.</td></tr>`}</tbody></table></div>
     ${liv && unassigned > 0 ? `<div class="text-mute" style="font-size:11.5px; margin-top:4px;">Frag bán ra chưa gắn con mẹ: ${formatVND(unassigned)} (vào Kho, chọn "Frag cắt từ con mẹ nào" cho sản phẩm frag).</div>` : ""}
     <div class="flex gap-8" style="margin-top:8px; flex-wrap:wrap; align-items:center;">
       <input class="asset-name" data-kind="${kind}" placeholder="${c.ph}" style="flex:2 1 160px;">
       <input class="asset-qty" data-kind="${kind}" type="number" step="any" value="1" title="Số lượng" style="flex:0 1 60px;">
       <input class="asset-cost" data-kind="${kind}" type="number" step="any" placeholder="${c.costLabel}" style="flex:1 1 120px;">
       <input class="asset-date" data-kind="${kind}" type="date" style="flex:1 1 130px;">
+      <input class="asset-origin" data-kind="${kind}" list="originList" placeholder="Nguồn gốc (mua từ ai / nơi nào)" style="flex:1 1 160px;">
+      <label class="btn btn-secondary btn-mini" style="cursor:pointer; white-space:nowrap;" title="Chụp hoặc chọn ảnh">📷 Ảnh<input class="asset-file" data-kind="${kind}" type="file" accept="image/*" style="display:none;"></label>
+      <span class="asset-file-name text-mute" data-kind="${kind}" style="font-size:11px; max-width:110px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>
       <span class="btn btn-primary btn-mini asset-add" data-kind="${kind}">+ Thêm</span>
     </div>`;
   };
+  const originList = `<datalist id="originList">${[...new Set(TANK_ASSETS.map(a => (a.origin || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi")).map(o => `<option value="${esc(o)}">`).join("")}</datalist>`;
   const subs = [["coral", "🪸 San hô"], ["fish", "🐠 Cá"], ["hw", "🔧 Thiết bị phần cứng"], ["cons", "🧴 Hoá chất tiêu hao"]];
   const sp = (k, inner) => `<div class="tank-subpane" data-g="val" data-subpane="${k}" style="display:${TANK_SUBS.val === k ? "block" : "none"};">${inner}</div>`;
   box.innerHTML = `
     <div class="panel">
       <div class="panel-header"><h2>💎 Giá trị bể</h2></div>
-      <div class="panel-body">
+      <div class="panel-body">${originList}
         <div class="flex" style="gap:8px; flex-wrap:wrap;">
           ${kpi("San hô", formatVND(capLv))}${kpi("Cá", formatVND(capFish))}${kpi("Thiết bị phần cứng", formatVND(capHw))}${kpi("Hoá chất tiêu hao", formatVND(capCons), null, cons.length ? "TB " + formatVND(Math.round(monthlyCons)) + " / tháng" : "")}
           ${kpi("Tổng chi (vốn + duy trì)", formatVND(cap))}
@@ -1096,16 +1152,34 @@ async function renderTankFinance() {
     </div>`;
 
   bindTankSubtabs(box);
+  box.querySelectorAll(".asset-img").forEach(el => el.addEventListener("click", () => openLightbox(el.dataset.full)));
+  box.querySelectorAll(".asset-file").forEach(el => el.addEventListener("change", () => {
+    const n = box.querySelector(`.asset-file-name[data-kind="${el.dataset.kind}"]`); if (n) n.textContent = el.files[0] ? "✔ " + el.files[0].name : "";
+  }));
   box.querySelectorAll(".asset-add").forEach(btn => btn.addEventListener("click", async () => {
     const kind = btn.dataset.kind, q = c => box.querySelector(`.asset-${c}[data-kind="${kind}"]`);
     const name = q("name").value.trim();
     if (!name) { alert("Nhập tên."); return; }
     btn.style.pointerEvents = "none";
-    const { error } = await sb.from("tank_assets").insert({
+    const rec = {
       tank_id: tank.id, kind, name, qty: Number(q("qty").value || 1), cost: Number(q("cost").value || 0),
       bought_at: q("date").value || null, created_by: CURRENT_PROFILE.id
-    });
-    if (error) { alert("Lỗi: " + error.message); btn.style.pointerEvents = ""; return; }
+    };
+    const originVal = q("origin").value.trim();
+    if (originVal) rec.origin = originVal;
+    const fileEl = q("file");
+    if (fileEl && fileEl.files[0]) {
+      try { btn.textContent = "Đang tải ảnh..."; rec.image_url = await uploadAssetImage(fileEl.files[0], tank.id); }
+      catch (e) { alert("Không tải được ảnh: " + (e.message || e) + "\n(Cần chạy migration-41.sql trong Supabase SQL Editor.)"); btn.textContent = "+ Thêm"; btn.style.pointerEvents = ""; return; }
+    }
+    const { error } = await sb.from("tank_assets").insert(rec);
+    if (error) {
+      if (rec.image_url) await removeAssetImage(rec.image_url);
+      if (originVal && /origin/i.test(error.message)) alert("Chưa có cột Nguồn gốc. Cần chạy migration-40.sql trong Supabase SQL Editor.");
+      else if (/image_url/i.test(error.message)) alert("Chưa có cột ảnh. Cần chạy migration-41.sql trong Supabase SQL Editor.");
+      else alert("Lỗi: " + error.message);
+      btn.textContent = "+ Thêm"; btn.style.pointerEvents = ""; return;
+    }
     renderTankFinance();
   }));
   box.querySelectorAll(".asset-edit").forEach(el => el.addEventListener("click", () => {
@@ -1120,6 +1194,9 @@ async function renderTankFinance() {
         <input class="ed-qty" type="number" step="any" value="${Number(a.qty)}" style="${inp} flex:0 1 70px;" title="Số lượng">
         <input class="ed-cost" type="number" step="any" value="${Number(a.cost || 0)}" style="${inp} flex:1 1 130px;" title="Tổng tiền">
         <input class="ed-date" type="date" value="${a.bought_at || ""}" style="${inp} flex:1 1 140px;">
+        <label class="btn btn-secondary btn-mini" style="cursor:pointer; white-space:nowrap;">📷 ${a.image_url ? "Đổi ảnh" : "Thêm ảnh"}<input class="ed-file" type="file" accept="image/*" style="display:none;"></label>
+        ${a.image_url ? `<label style="font-size:12px; white-space:nowrap;"><input type="checkbox" class="ed-rmimg"> Xoá ảnh</label>` : ""}
+        <input class="ed-origin" list="originList" value="${esc(a.origin || "")}" placeholder="Nguồn gốc" style="${inp} flex:1 1 160px;">
         <span class="btn btn-primary btn-mini ed-save">💾 Lưu</span>
         <span class="btn btn-secondary btn-mini ed-cancel">Huỷ</span>
       </div></td>`;
@@ -1127,17 +1204,28 @@ async function renderTankFinance() {
     tr.querySelector(".ed-save").addEventListener("click", async () => {
       const name = tr.querySelector(".ed-name").value.trim();
       if (!name) { alert("Nhập tên."); return; }
-      const { error } = await sb.from("tank_assets").update({
+      const upd = {
         name, qty: Number(tr.querySelector(".ed-qty").value || 1), cost: Number(tr.querySelector(".ed-cost").value || 0),
-        bought_at: tr.querySelector(".ed-date").value || null
-      }).eq("id", a.id);
-      if (error) { alert("Lỗi: " + error.message); return; }
+        bought_at: tr.querySelector(".ed-date").value || null,
+        origin: tr.querySelector(".ed-origin").value.trim() || null
+      };
+      const newFile = tr.querySelector(".ed-file").files[0], rm = tr.querySelector(".ed-rmimg")?.checked;
+      let oldUrl = null;
+      if (newFile) {
+        try { upd.image_url = await uploadAssetImage(newFile, a.tank_id || tank.id); oldUrl = a.image_url; }
+        catch (e) { alert("Không tải được ảnh: " + (e.message || e) + "\n(Cần chạy migration-41.sql trong Supabase SQL Editor.)"); return; }
+      } else if (rm) { upd.image_url = null; oldUrl = a.image_url; }
+      const { error } = await sb.from("tank_assets").update(upd).eq("id", a.id);
+      if (!error && oldUrl) await removeAssetImage(oldUrl);
+      if (error) { alert(/origin/i.test(error.message) ? "Chưa có cột Nguồn gốc. Cần chạy migration-40.sql trong Supabase SQL Editor." : "Lỗi: " + error.message); return; }
       renderTankFinance();
     });
   }));
   box.querySelectorAll(".asset-del").forEach(el => el.addEventListener("click", async () => {
     if (!confirm("Xoá dòng này?")) return;
+    const old = TANK_ASSETS.find(x => x.id === el.dataset.id);
     await sb.from("tank_assets").delete().eq("id", el.dataset.id);
+    if (old?.image_url) await removeAssetImage(old.image_url);
     renderTankFinance();
   }));
   box.querySelectorAll(".asset-status").forEach(el => el.addEventListener("change", async () => {
