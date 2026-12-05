@@ -318,7 +318,7 @@ function fixedRowHtml(k) {
   const cur = FIXED[k.kind], paid = cur && cur.status === "paid", u = FIXED_UI[k.kind] || { amount: 0, payDate: defaultPayDate(), method: "transfer" };
   const note = { rent: "Tự điền theo tháng trước", electric: "Nhập theo hóa đơn", water: "Nhập theo hóa đơn" }[k.kind];
   if (paid) return ledgerRow("fx_" + k.kind, `${k.icon} ${k.label}`, "", paidCtl("fixed", k.kind, cur.method, cur.paid_date), `<b>${fmt(cur.amount)}</b>`, pill(true, cur.paid_date),
-    `<button class="btn btn-secondary btn-mini" onclick="undoFixed('${k.kind}')">↩ Hủy</button>`);
+    `<button class="btn btn-secondary btn-mini" onclick="editFixedAmount('${k.kind}')">✎ Sửa số tiền</button> <button class="btn btn-secondary btn-mini" onclick="undoFixed('${k.kind}')">↩ Hủy</button>`);
   return ledgerRow("fx_" + k.kind, `${k.icon} ${k.label}`, note,
     payCtl("setFixedPay", `'${k.kind}',`, u),
     `<input type="number" min="0" placeholder="0" value="${u.amount || ""}" oninput="FIXED_UI['${k.kind}'].amount=Number(this.value)||0; refreshTotals()" style="${FIELD_CSS} width:130px; text-align:right;">`,
@@ -338,6 +338,23 @@ async function closeFixed(kind) {
   if (txErr) { alert("Lỗi khi ghi chi: " + txErr.message); return; }
   const { error } = await sb.from("payroll_fixed").upsert({ month: first, kind, amount: u.amount, status: "paid", method: u.method, paid_date: u.payDate, tx_id: tx.id }, { onConflict: "month,kind" });
   if (error) { await sb.from("cash_transactions").delete().eq("id", tx.id); alert("Lỗi khi chốt (đã hoàn tác): " + error.message + "\nBạn đã chạy migration-37.sql chưa?"); return; }
+  await loadMonth();
+}
+// Sửa số tiền của khoản đã chốt: giữ nguyên ngày chi, hình thức và dòng chi trong Quỹ, chỉ đổi số tiền (không phải hủy rồi chốt lại)
+async function editFixedAmount(kind) {
+  const cur = FIXED[kind]; if (!cur) return;
+  const k = FIXED_KINDS.find(x => x.kind === kind);
+  const v = prompt(`Sửa số tiền ${k.label} (hiện ${fmt(cur.amount)}).\nNhập số tiền mới:`, String(Math.round(num(cur.amount))));
+  if (v === null) return;
+  const amt = Number(String(v).replace(/[^\d.]/g, ""));
+  if (!(amt > 0)) { alert("Số tiền không hợp lệ."); return; }
+  if (amt === num(cur.amount)) return;
+  if (cur.tx_id) { const { error } = await sb.from("cash_transactions").update({ amount: amt }).eq("id", cur.tx_id); if (error) { alert("Lỗi khi cập nhật Quỹ: " + error.message); return; } }
+  const { error } = await sb.from("payroll_fixed").update({ amount: amt }).eq("id", cur.id);
+  if (error) {
+    if (cur.tx_id) await sb.from("cash_transactions").update({ amount: num(cur.amount) }).eq("id", cur.tx_id);
+    alert("Lỗi: " + error.message); return;
+  }
   await loadMonth();
 }
 async function undoFixed(kind) {
