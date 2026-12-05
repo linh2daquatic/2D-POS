@@ -32,6 +32,11 @@
 /* Máy tính: mỗi cột cuộn riêng, cuộn chọn sản phẩm thì đơn hàng đứng yên */
 .pos-col-left, .pos-col-right { position: sticky; top: 78px; max-height: calc(100vh - 92px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .cart-sheet-head, #cartBar, #cartBackdrop { display: none; }
+/* Ô tìm kiếm + danh mục cố định phía trên, chỉ cuộn phần sản phẩm */
+.pos-sticky-filter { position: sticky; top: 0; z-index: 20; background: #fff; margin: -18px -20px 10px; padding: 14px 20px 8px; border-bottom: 1px solid var(--border); border-radius: 12px 12px 0 0; }
+.pos-sticky-filter .chip-row { gap: 5px; margin-bottom: 0; }
+.pos-sticky-filter .chip { padding: 5px 11px; font-size: 12.5px; }
+@media (max-width: 1000px) { .pos-sticky-filter { top: 58px; margin: -18px -14px 10px; padding: 10px 14px 7px; } }
 
 /* Điện thoại: đơn hàng là bảng trượt từ đáy lên, thanh giỏ hàng cố định phía dưới */
 @media (max-width: 1000px) {
@@ -173,16 +178,15 @@ const DRAFT_KEY = "2d_pos_order_draft";
     <div class="pos-layout">
       <div class="pos-col-left">
         <div class="panel">
-          <div class="panel-header flex" style="justify-content:space-between;">
-            <h2>Chọn sản phẩm</h2>
-            <span class="badge" id="priceTypeBadge" style="background:#ecfdf5; color:var(--teal-deep);">Giá bán lẻ</span>
-          </div>
           <div class="panel-body">
-            <div style="display:flex; gap:8px; align-items:center; margin-bottom:14px;">
+            <div class="pos-sticky-filter">
+            <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
               <input class="search-bar" id="productSearch" placeholder="🔍 Tìm sản phẩm theo tên hoặc SKU..." style="max-width:100%; margin:0; flex:1;">
-              <span class="chip" id="toggleImgBtn" style="padding:9px 12px;" title="Ẩn / hiện ảnh sản phẩm">🖼 Ảnh</span>
+              <span class="chip" id="toggleImgBtn" style="padding:8px 11px;" title="Ẩn / hiện ảnh sản phẩm">🖼 Ảnh</span>
+              <span class="badge" id="priceTypeBadge" style="display:none; background:#eef2ff; color:#4338ca; white-space:nowrap;">Giá buôn</span>
             </div>
             <div class="chip-row" id="categoryChips"></div>
+            </div>
             <div class="product-grid" id="productGrid"></div>
           </div>
         </div>
@@ -654,7 +658,7 @@ function setOrderType(type) {
   ORDER_TYPE = type;
   const badge = document.getElementById("priceTypeBadge");
   if (badge) {
-    badge.textContent = type === "wholesale" ? "Giá bán buôn" : "Giá bán lẻ";
+    badge.textContent = "Giá buôn"; badge.style.display = type === "wholesale" ? "" : "none";
     badge.style.background = type === "wholesale" ? "#eef2ff" : "#ecfdf5";
     badge.style.color = type === "wholesale" ? "#4338ca" : "var(--teal-deep)";
   }
