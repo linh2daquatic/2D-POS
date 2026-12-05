@@ -29,11 +29,31 @@
   gap: 20px;
   align-items: start;
 }
-.pos-col-right { position: sticky; top: 78px; }
+/* Máy tính: mỗi cột cuộn riêng, cuộn chọn sản phẩm thì đơn hàng đứng yên */
+.pos-col-left, .pos-col-right { position: sticky; top: 78px; max-height: calc(100vh - 92px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.cart-sheet-head, #cartBar, #cartBackdrop { display: none; }
 
+/* Điện thoại: đơn hàng là bảng trượt từ đáy lên, thanh giỏ hàng cố định phía dưới */
 @media (max-width: 1000px) {
   .pos-layout { grid-template-columns: 1fr; }
-  .pos-col-right { position: static; }
+  .pos-col-left { position: static; max-height: none; overflow: visible; padding-bottom: 88px; }
+  .pos-col-right {
+    position: fixed; left: 0; right: 0; bottom: 0; top: auto; height: 86vh; max-height: 86vh; z-index: 1000;
+    background: #f6f7fb; border-radius: 18px 18px 0 0; box-shadow: 0 -10px 40px rgba(0,0,0,.35);
+    transform: translateY(105%); transition: transform .25s ease; padding: 0 10px 24px; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  }
+  body.cart-open .pos-col-right { transform: translateY(0); }
+  .cart-sheet-head { display: flex; position: sticky; top: 0; z-index: 2; background: #f6f7fb; padding: 8px 4px 8px; margin: 0 -10px 6px; align-items: center; justify-content: space-between; flex-wrap: wrap; touch-action: none; }
+  .cart-sheet-head .grab { width: 100%; display: flex; justify-content: center; padding: 2px 0 8px; }
+  .cart-sheet-head .grab i { width: 44px; height: 5px; background: #cbd5e1; border-radius: 3px; }
+  .cart-sheet-head b { font-size: 15px; margin-left: 14px; }
+  .cart-sheet-head span.cl { margin-right: 14px; padding: 6px 12px; background: #e6ebf1; border-radius: 9px; font-weight: 600; font-size: 13px; cursor: pointer; }
+  #cartBackdrop { position: fixed; inset: 0; background: rgba(8,12,18,.5); z-index: 999; opacity: 0; pointer-events: none; transition: opacity .2s; }
+  body.cart-open #cartBackdrop { display: block; opacity: 1; pointer-events: auto; }
+  #cartBar { display: flex; position: fixed; left: 10px; right: 10px; bottom: 10px; z-index: 998; background: #0f172a; color: #fff; border-radius: 14px; padding: 11px 14px; justify-content: space-between; align-items: center; font-size: 13.5px; box-shadow: 0 6px 22px rgba(0,0,0,.4); cursor: pointer; }
+  #cartBar .go { background: #14b8a6; border-radius: 9px; padding: 7px 13px; font-weight: 700; }
+  body.cart-open #cartBar { display: none; }
+  body.cart-open { overflow: hidden; }
 }
 
 .chip-row { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; overflow-x:auto; padding-bottom:2px; }
@@ -991,7 +1011,6 @@ function addToCart(productId) {
   }
   renderProductGrid(document.getElementById("productSearch").value);
   renderCart();
-  document.getElementById("cartItems").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 function changeQty(productId, delta) {
@@ -1186,8 +1205,45 @@ function updateSummary() {
   document.getElementById("sumDiscount").textContent = "-" + formatVND(discount);
   document.getElementById("sumTotal").textContent = formatVND(total);
   document.getElementById("sumDebt").textContent = formatVND(debt);
+  updateCartBar(total);
 
   if (CART.length > 0) saveDraft(); else clearDraft();
+}
+
+/* ---------- Điện thoại: thanh giỏ hàng + bảng đơn hàng trượt lên ---------- */
+function ensureCartBar() {
+  if (document.getElementById("cartBar")) return;
+  const right = document.querySelector(".pos-col-right"); if (!right) return;
+  right.insertAdjacentHTML("afterbegin", `<div class="cart-sheet-head" id="cartHead"><div class="grab"><i></i></div><b id="cartHeadTitle">Đơn hàng</b><span class="cl" id="cartCloseBtn">✕ Đóng</span></div>`);
+  document.body.insertAdjacentHTML("beforeend", `<div id="cartBackdrop"></div><div id="cartBar"><div id="cartBarInfo">🛒 <b>0 món</b></div><div class="go">Xem đơn ▲</div></div>`);
+  document.getElementById("cartBar").addEventListener("click", openCart);
+  document.getElementById("cartBackdrop").addEventListener("click", () => closeCart());
+  document.getElementById("cartCloseBtn").addEventListener("click", () => closeCart());
+  // vuốt xuống ở phần đầu bảng để đóng
+  const head = document.getElementById("cartHead");
+  let sy = 0, dy = 0, drag = false;
+  head.addEventListener("touchstart", e => { drag = true; sy = e.touches[0].clientY; dy = 0; right.style.transition = "none"; }, { passive: true });
+  head.addEventListener("touchmove", e => { if (!drag) return; dy = Math.max(0, e.touches[0].clientY - sy); right.style.transform = `translateY(${dy}px)`; }, { passive: true });
+  head.addEventListener("touchend", () => { if (!drag) return; drag = false; right.style.transition = ""; right.style.transform = ""; if (dy > 110) closeCart(); });
+  window.addEventListener("popstate", () => { if (document.body.classList.contains("cart-open")) closeCart(true); });
+}
+function openCart() {
+  if (document.body.classList.contains("cart-open")) return;
+  document.body.classList.add("cart-open");
+  try { history.pushState({ cart: 1 }, ""); } catch (e) {}
+}
+function closeCart(fromPop) {
+  if (!document.body.classList.contains("cart-open")) return;
+  document.body.classList.remove("cart-open");
+  if (!fromPop && history.state && history.state.cart) history.back();
+}
+function updateCartBar(total) {
+  ensureCartBar();
+  const info = document.getElementById("cartBarInfo"); if (!info) return;
+  const n = CART.length, qty = CART.reduce((s, i) => s + Number(i.quantity || 0), 0);
+  info.innerHTML = n ? `🛒 <b>${n} món${qty !== n ? " (" + qty + ")" : ""}</b> · ${formatVND(total)}` : `🛒 <b>Chưa có sản phẩm</b>`;
+  const t = document.getElementById("cartHeadTitle"); if (t) t.textContent = n ? `Đơn hàng · ${n} món · ${formatVND(total)}` : "Đơn hàng";
+  if (!n) closeCart();
 }
 
 /* ---------- Tạo đơn ---------- */
