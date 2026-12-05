@@ -149,7 +149,7 @@ let ORDER_TYPE = "retail";
 let SELECTED_CUSTOMER = null;
 let ACTIVE_CATEGORY = "";
 let PRODUCT_GRID_EXPANDED = false;
-const PRODUCT_GRID_LIMIT = 8;
+const PRODUCT_GRID_LIMIT = Infinity;   // luôn hiện đủ sản phẩm (đã có cột đơn hàng riêng nên không cần "Xem thêm")
 let PAY_MODE = "quick";
 let PAY_METHOD = "cash";
 let DISCOUNT_TYPE = "percent";
@@ -189,6 +189,11 @@ const DRAFT_KEY = "2d_pos_order_draft";
       </div>
 
       <div class="pos-col-right">
+        <div class="panel">
+          <div class="panel-header"><h2>Thông tin khách hàng</h2></div>
+          <div class="panel-body" id="customerPickerWrap"></div>
+        </div>
+
         <div class="panel">
           <div class="panel-header flex" style="justify-content:space-between;">
             <h2>Đơn hàng</h2>
@@ -239,10 +244,6 @@ const DRAFT_KEY = "2d_pos_order_draft";
           </div>
         </div>
 
-        <div class="panel">
-          <div class="panel-header"><h2>Thông tin khách hàng</h2></div>
-          <div class="panel-body" id="customerPickerWrap"></div>
-        </div>
       </div>
     </div>
 
