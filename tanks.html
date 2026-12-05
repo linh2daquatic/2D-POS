@@ -1027,7 +1027,7 @@ async function loadTankFinance(tankId) {
   if (a.error) { TANK_FIN_MISSING = true; TANK_ASSETS = []; TANK_FRAG_ROWS = []; return; }
   TANK_ASSETS = a.data || [];
   const r = await fetchPaged(() => sb.from("order_items")
-    .select("id, quantity, unit_price, asset_id, products(name), orders!inner(status, created_at)")
+    .select("id, quantity, unit_price, asset_id, products(name), orders!inner(status, created_at, order_code)")
     .eq("tank_id", tankId).eq("orders.status", "completed").order("id"));
   TANK_FRAG_ROWS = r.data || [];
 }
@@ -1065,7 +1065,7 @@ async function renderTankFinance() {
   const ovPct = document.getElementById("ovFinPct");
   if (ovPct) ovPct.textContent = cap > 0 ? pct + "% · thu " + formatVND(revenue) : "Chưa nhập";
   const byAsset = {};
-  TANK_FRAG_ROWS.forEach(r => { if (r.asset_id) { const o = (byAsset[r.asset_id] = byAsset[r.asset_id] || { q: 0, v: 0 }); o.q += Number(r.quantity); o.v += Number(r.quantity) * Number(r.unit_price); } });
+  TANK_FRAG_ROWS.forEach(r => { if (r.asset_id) { const o = (byAsset[r.asset_id] = byAsset[r.asset_id] || { q: 0, v: 0, n: 0 }); o.n += 1; o.q += Number(r.quantity); o.v += Number(r.quantity) * Number(r.unit_price); } });
   const unassigned = TANK_FRAG_ROWS.filter(r => !r.asset_id).reduce((s, r) => s + Number(r.quantity) * Number(r.unit_price), 0);
   const byProd = {}; const byMonth = {};
   TANK_FRAG_ROWS.forEach(r => {
@@ -1080,6 +1080,18 @@ async function renderTankFinance() {
     fish: { title: "Cá", ph: "VD: Cá Tang vàng", costLabel: "Tổng tiền mua", dateLabel: "Ngày mua" },
     hardware: { title: "Thiết bị phần cứng", ph: "VD: Đèn Maxspect", costLabel: "Tổng tiền mua", dateLabel: "Ngày mua" },
     consumable: { title: "Hoá chất tiêu hao", ph: "VD: Salt, Alk, Ca, Mg, thức ăn...", costLabel: "Chi phí", dateLabel: "Ngày mua" }
+  };
+  const soldDetailRow = x => {
+    const rows = TANK_FRAG_ROWS.filter(r => r.asset_id === x.id).sort((a, b) => new Date(b.orders?.created_at) - new Date(a.orders?.created_at));
+    const open = (window.__SOLD_OPEN__ || new Set()).has(x.id);
+    const fdt = d => { const t = new Date(d); return t.toLocaleDateString("vi-VN") + " " + String(t.getHours()).padStart(2, "0") + ":" + String(t.getMinutes()).padStart(2, "0"); };
+    const total = rows.reduce((a, r) => a + Number(r.quantity) * Number(r.unit_price), 0);
+    return `<tr class="sold-detail" data-sold-for="${x.id}" style="display:${open ? "table-row" : "none"};"><td colspan="13" style="background:#f8fafc; padding:10px 14px;">
+      ${rows.length ? `<div style="font-weight:700; font-size:12.5px; margin-bottom:6px;">Các lần bán ${esc(x.name)}: ${rows.length} lần · tổng ${formatVND(total)}</div>
+      <table style="width:100%; font-size:12.5px;"><thead><tr><th>Thời gian bán</th><th>Sản phẩm</th><th>SL</th><th>Đơn giá</th><th>Giá trị lần bán</th><th>Mã đơn</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>${fdt(r.orders?.created_at)}</td><td>${esc(r.products?.name || "—")}</td><td>${Number(r.quantity)}</td><td>${formatVND(r.unit_price)}</td><td><b>${formatVND(Number(r.quantity) * Number(r.unit_price))}</b></td><td class="text-mute">${esc(r.orders?.order_code || "")}</td></tr>`).join("")}
+      </tbody></table>` : `<div class="text-mute" style="font-size:12.5px;">Chưa có lần bán nào. Vào Kho, chọn "Frag cắt từ con mẹ nào" cho sản phẩm frag của con này.</div>`}
+    </td></tr>`;
   };
   const assetTable = (arr, kind) => {
     const c = KIND_CFG[kind];
@@ -1097,13 +1109,14 @@ async function renderTankFinance() {
       return `<td style="white-space:nowrap; ${gone ? "color:var(--text-mute);" : ""}"><b>${days === 0 ? "Hôm nay" : days + " ngày"}</b>${long ? `<div class="text-mute" style="font-size:11px;">${long.trim()}</div>` : ""}${gone ? `<div class="text-mute" style="font-size:10.5px;">${x.status === "dead" ? "(đã chết)" : "(đã bán)"}</div>` : ""}</td>`;
     };
     return `
-    <div class="table-scroll"><table style="margin-top:6px;"><thead><tr><th style="width:56px;">Ảnh</th><th>${c.title}</th><th>SL</th><th>${c.costLabel}</th><th>${c.dateLabel}</th>${showAge ? "<th>Đã nuôi / dùng</th>" : ""}<th>Nguồn gốc</th>${liv ? "<th>Frag đã bán</th><th>Doanh thu frag</th><th>Lãi / lỗ con này</th>" : ""}${hasStatus ? "<th>Tình trạng</th>" : ""}<th></th></tr></thead>
+    <div class="table-scroll"><table style="margin-top:6px;"><thead><tr><th style="width:56px;">Ảnh</th><th>${c.title}</th><th>SL</th><th>${c.costLabel}</th>${liv ? "<th>Đã bán được ▾</th><th>Lãi / lỗ con này</th>" : ""}<th>${c.dateLabel}</th>${showAge ? "<th>Đã nuôi / dùng</th>" : ""}<th>Nguồn gốc</th>${hasStatus ? "<th>Tình trạng</th>" : ""}<th></th></tr></thead>
     <tbody>${arr.length ? arr.map(x => `<tr>
       <td>${x.image_url ? `<img class="asset-img" src="${esc(x.image_url)}" data-full="${esc(x.image_url)}" loading="lazy" style="width:46px; height:46px; object-fit:cover; border-radius:8px; cursor:zoom-in; display:block; border:1px solid #e3e8ee;">` : `<span class="text-mute">—</span>`}</td>
-      <td>${esc(x.name)}${x.note ? `<div class="text-mute" style="font-size:11px;">${esc(x.note)}</div>` : ""}</td><td>${Number(x.qty)}</td><td>${formatVND(x.cost)}</td><td>${x.bought_at ? formatDate(x.bought_at) : "—"}</td>${ageCell(x)}<td>${x.origin ? esc(x.origin) : "—"}</td>
-      ${liv ? (() => { const st = byAsset[x.id] || { q: 0, v: 0 }; const pf = st.v - Number(x.cost || 0); return `<td>${st.q || "—"}</td><td>${st.v ? formatVND(st.v) : "—"}</td><td style="font-weight:700; color:${pf >= 0 ? "#16a34a" : "#c2410c"};">${(pf >= 0 ? "+" : "−") + formatVND(Math.abs(pf))}</td>`; })() : ""}
+      <td>${esc(x.name)}${x.note ? `<div class="text-mute" style="font-size:11px;">${esc(x.note)}</div>` : ""}</td><td>${Number(x.qty)}</td><td>${formatVND(x.cost)}</td>
+      ${liv ? (() => { const st = byAsset[x.id] || { q: 0, v: 0, n: 0 }; const pf = st.v - Number(x.cost || 0); return `<td><span class="sold-toggle" data-id="${x.id}" style="cursor:pointer; display:inline-block;" title="Bấm để xem chi tiết các lần bán">${st.v ? `<b style="color:#16a34a;">${formatVND(st.v)}</b><div class="text-mute" style="font-size:11px;">${st.n} lần bán · ${st.q} frag ▾</div>` : `<span class="text-mute">Chưa bán</span>`}</span></td><td style="font-weight:700; color:${pf >= 0 ? "#16a34a" : "#c2410c"};">${(pf >= 0 ? "+" : "−") + formatVND(Math.abs(pf))}</td>`; })() : ""}
+      <td>${x.bought_at ? formatDate(x.bought_at) : "—"}</td>${ageCell(x)}<td>${x.origin ? esc(x.origin) : "—"}</td>
       ${hasStatus ? `<td><select class="asset-status" data-id="${x.id}" style="width:auto;"><option value="active" ${x.status === "active" ? "selected" : ""}>Còn nuôi</option><option value="dead" ${x.status === "dead" ? "selected" : ""}>Đã chết</option><option value="sold" ${x.status === "sold" ? "selected" : ""}>Đã bán</option></select></td>` : ""}
-      <td style="white-space:nowrap;"><span class="asset-edit" data-id="${x.id}" style="cursor:pointer; margin-right:10px;" title="Sửa">✎</span><span class="asset-del" data-id="${x.id}" style="cursor:pointer; color:var(--danger);" title="Xoá">✕</span></td></tr>`).join("") : `<tr><td colspan="12" class="text-mute">Chưa có.</td></tr>`}</tbody></table></div>
+      <td style="white-space:nowrap;"><span class="asset-edit" data-id="${x.id}" style="cursor:pointer; margin-right:10px;" title="Sửa">✎</span><span class="asset-del" data-id="${x.id}" style="cursor:pointer; color:var(--danger);" title="Xoá">✕</span></td></tr>${liv ? soldDetailRow(x) : ""}`).join("") : `<tr><td colspan="13" class="text-mute">Chưa có.</td></tr>`}</tbody></table></div>
     ${liv && unassigned > 0 ? `<div class="text-mute" style="font-size:11.5px; margin-top:4px;">Frag bán ra chưa gắn con mẹ: ${formatVND(unassigned)} (vào Kho, chọn "Frag cắt từ con mẹ nào" cho sản phẩm frag).</div>` : ""}
     <div class="flex gap-8" style="margin-top:8px; flex-wrap:wrap; align-items:center;">
       <input class="asset-name" data-kind="${kind}" placeholder="${c.ph}" style="flex:2 1 160px;">
@@ -1152,6 +1165,11 @@ async function renderTankFinance() {
     </div>`;
 
   bindTankSubtabs(box);
+  box.querySelectorAll(".sold-toggle").forEach(el => el.addEventListener("click", () => {
+    const row = box.querySelector(`tr[data-sold-for="${el.dataset.id}"]`); if (!row) return;
+    const open = row.style.display === "none"; row.style.display = open ? "table-row" : "none";
+    window.__SOLD_OPEN__ = window.__SOLD_OPEN__ || new Set(); if (open) window.__SOLD_OPEN__.add(el.dataset.id); else window.__SOLD_OPEN__.delete(el.dataset.id);
+  }));
   box.querySelectorAll(".asset-img").forEach(el => el.addEventListener("click", () => openLightbox(el.dataset.full)));
   box.querySelectorAll(".asset-file").forEach(el => el.addEventListener("change", () => {
     const n = box.querySelector(`.asset-file-name[data-kind="${el.dataset.kind}"]`); if (n) n.textContent = el.files[0] ? "✔ " + el.files[0].name : "";
