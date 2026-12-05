@@ -298,6 +298,14 @@ let RC_ACTIVE_CATEGORY = "";
               <select id="f_asset"><option value="">— Không phải frag —</option></select>
               <p class="text-mute" style="font-size:11.5px; margin-top:4px;">Chọn một lần ở đây. Bể tự lấy theo con mẹ. Bán hàng như bình thường, doanh thu tự tính cho con mẹ và bể đó trong tab Tài chính của bể.</p>
             </div>
+            <div class="field"><label>Ảnh sản phẩm (hiện ở màn hình bán hàng, để trống nếu không cần)</label>
+              <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+                <img id="f_img_prev" style="width:72px; height:72px; object-fit:cover; border-radius:10px; border:1px solid var(--border); display:none;">
+                <label class="btn btn-secondary btn-mini" style="cursor:pointer;">📷 Chụp / chọn ảnh<input id="f_img" type="file" accept="image/*" style="display:none;"></label>
+                <label id="f_img_rm_wrap" style="font-size:12.5px; display:none;"><input type="checkbox" id="f_img_rm"> Xoá ảnh</label>
+              </div>
+              <p class="text-mute" style="font-size:11.5px; margin-top:4px;">Frag đã chọn con mẹ ở trên sẽ tự lấy ảnh của con mẹ (trong Giá trị bể) nếu chưa có ảnh riêng.</p>
+            </div>
             <div class="field" id="f_pcd_wrap"><label>Chiết khấu từ giá lẻ để tính giá vốn lãi (%) — để trống nếu dùng giá vốn thực tế</label>
               <input id="f_pcd" type="number" step="any" min="0" max="100" placeholder="VD: 25 cho hàng Maxspect góp chung">
               <p class="text-mute" style="font-size:11.5px; margin-top:4px;">Khi bán, giá vốn tính lãi Dashboard = giá bán lẻ × (1 − %). Giá vốn thực tế ở trên vẫn dùng cho tồn kho / quyết toán.</p>
@@ -786,8 +794,45 @@ async function openModal(id) {
   document.getElementById("f_wholesale").value = p?.wholesale_price ?? 0;
   document.getElementById("f_pcd").value = p?.profit_cost_discount ?? "";
   fillAssetOptions(p?.source_asset_id);
+  {
+    const pv = document.getElementById("f_img_prev");
+    document.getElementById("f_img").value = ""; document.getElementById("f_img_rm").checked = false;
+    pv.style.display = p?.image_url ? "block" : "none"; if (p?.image_url) pv.src = p.image_url;
+    document.getElementById("f_img_rm_wrap").style.display = p?.image_url ? "" : "none";
+  }
   document.getElementById("f_pcd_wrap").style.display = CURRENT_PROFILE.role === "owner" ? "" : "none";
   document.getElementById("modalOverlay").classList.add("open");
+}
+document.addEventListener("change", e => {
+  if (e.target && e.target.id === "f_img" && e.target.files[0]) {
+    const pv = document.getElementById("f_img_prev"); pv.src = URL.createObjectURL(e.target.files[0]); pv.style.display = "block";
+  }
+});
+/* Ảnh sản phẩm: lưu 2 bản (đầy đủ ~1000px và thu nhỏ ~260px cho màn hình bán hàng) trong kho "tank-assets" */
+async function prodResize(file, maxSide, quality) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+    const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise(ok => c.toBlob(b => ok(b), "image/jpeg", quality));
+  } finally { URL.revokeObjectURL(url); }
+}
+async function uploadProductImage(file) {
+  const full = await prodResize(file, 1000, 0.82), thumb = await prodResize(file, 260, 0.78);
+  if (!full || !thumb) throw new Error("Không đọc được ảnh");
+  const base = `products/${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const b = sb.storage.from("tank-assets");
+  const u1 = await b.upload(base + ".jpg", full, { contentType: "image/jpeg", upsert: false }); if (u1.error) throw u1.error;
+  const u2 = await b.upload(base + "_t.jpg", thumb, { contentType: "image/jpeg", upsert: false }); if (u2.error) throw u2.error;
+  return b.getPublicUrl(base + ".jpg").data.publicUrl;
+}
+async function removeProductImage(url) {
+  if (!url) return;
+  const i = url.indexOf("/tank-assets/"); if (i < 0) return;
+  const path = decodeURIComponent(url.slice(i + 13).split("?")[0]);
+  try { await sb.storage.from("tank-assets").remove([path, path.replace(/\.jpg$/, "_t.jpg")]); } catch (e) { console.warn(e); }
 }
 function closeModal() { document.getElementById("modalOverlay").classList.remove("open"); }
 
@@ -825,6 +870,17 @@ async function saveProduct(e) {
     if (assetVal !== "" || (editingP && "source_asset_id" in editingP)) payload.source_asset_id = assetVal || null;
   }
 
+  // Ảnh sản phẩm
+  const oldP = EDIT_ID ? ALL_PRODUCTS.find(x => x.id === EDIT_ID) : null;
+  let oldImgToRemove = null;
+  {
+    const f = document.getElementById("f_img").files[0], rm = document.getElementById("f_img_rm").checked;
+    if (f) {
+      try { saveBtn.textContent = "Đang tải ảnh..."; payload.image_url = await uploadProductImage(f); oldImgToRemove = oldP?.image_url || null; }
+      catch (err) { alert("Không tải được ảnh: " + (err.message || err) + "\n(Cần chạy migration-41.sql và migration-43.sql trong Supabase SQL Editor.)"); saveBtn.disabled = false; saveBtn.textContent = "Lưu sản phẩm"; return; }
+    } else if (rm && oldP?.image_url) { payload.image_url = null; oldImgToRemove = oldP.image_url; }
+  }
+
   let error;
   if (EDIT_ID) {
     ({ error } = await sb.from("products").update(payload).eq("id", EDIT_ID));
@@ -835,6 +891,9 @@ async function saveProduct(e) {
   saveBtn.disabled = false;
   saveBtn.textContent = "Lưu sản phẩm";
 
+  if (!error && oldImgToRemove) await removeProductImage(oldImgToRemove);
+  if (error && payload.image_url) await removeProductImage(payload.image_url);
+  if (error && /image_url/i.test(error.message)) { alert("Chưa có cột ảnh. Cần chạy migration-43.sql trong Supabase SQL Editor."); return; }
   if (error) {
     alert("Lỗi khi lưu: " + error.message + (String(error.message).includes("source_tank_id") ? "\n\n(Cần chạy migration-32.sql trong Supabase SQL Editor trước.)" : ""));
     return;
