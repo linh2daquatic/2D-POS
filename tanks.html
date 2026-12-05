@@ -686,12 +686,13 @@ async function renderTankOverview() {
     let finOk = false;
     try {
       if (CURRENT_PROFILE.role !== "owner") throw new Error("skip");
-      const fa = await sb.from("tank_assets").select("tank_id, cost");
+      const fa = await sb.from("tank_assets").select("*");
       if (!fa.error) {
         finOk = true;
-        (fa.data || []).forEach(x => { finCap[x.tank_id] = (finCap[x.tank_id] || 0) + Number(x.cost || 0); });
-        const fr = await fetchPaged(() => sb.from("order_items").select("id, tank_id, quantity, unit_price, orders!inner(status)").not("tank_id", "is", null).eq("orders.status", "completed").order("id"));
-        (fr.data || []).forEach(x => { finRev[x.tank_id] = (finRev[x.tank_id] || 0) + Number(x.quantity) * Number(x.unit_price); });
+        const outIds0 = new Set((fa.data || []).filter(x => x.in_tank === false).map(x => x.id));
+        (fa.data || []).forEach(x => { if (x.in_tank === false) return; finCap[x.tank_id] = (finCap[x.tank_id] || 0) + Number(x.cost || 0); });
+        const fr = await fetchPaged(() => sb.from("order_items").select("id, tank_id, asset_id, quantity, unit_price, orders!inner(status)").not("tank_id", "is", null).eq("orders.status", "completed").order("id"));
+        (fr.data || []).forEach(x => { if (x.asset_id && outIds0.has(x.asset_id)) return; finRev[x.tank_id] = (finRev[x.tank_id] || 0) + Number(x.quantity) * Number(x.unit_price); });
       }
     } catch (e) { if (e.message !== "skip") console.warn("Tài chính bể:", e); }
     const lastDose = {}; (dose.data || []).forEach(d => { if (!lastDose[d.tank_id]) lastDose[d.tank_id] = d; });
@@ -1049,16 +1050,23 @@ async function renderTankFinance() {
   const lv = TANK_ASSETS.filter(x => x.kind === "coral" || x.kind === "livestock");   // san hô (kể cả dòng cũ ghi là "livestock")
   const fish = TANK_ASSETS.filter(x => x.kind === "fish");
   const cons = TANK_ASSETS.filter(x => x.kind === "consumable");
-  const sum = arr => arr.reduce((s, x) => s + Number(x.cost || 0), 0);
+  const inT = x => x.in_tank !== false;
+  const VIEW = window.__VAL_VIEW__ || "tank";
+  const vis = x => VIEW === "all" || inT(x);
+  const outIds = new Set(TANK_ASSETS.filter(x => !inT(x)).map(x => x.id));
+  const outCount = TANK_ASSETS.filter(x => !inT(x)).length;
+  const sum = arr => arr.filter(inT).reduce((s, x) => s + Number(x.cost || 0), 0);
   const capHw = sum(hw), capLv = sum(lv), capFish = sum(fish), capCons = sum(cons), cap = capHw + capLv + capFish + capCons;
-  const revenue = TANK_FRAG_ROWS.reduce((s, r) => s + Number(r.quantity) * Number(r.unit_price), 0);
-  const qtySold = TANK_FRAG_ROWS.reduce((s, r) => s + Number(r.quantity), 0);
+  const FR_IN = TANK_FRAG_ROWS.filter(r => !(r.asset_id && outIds.has(r.asset_id)));
+  const revenueOut = TANK_FRAG_ROWS.filter(r => r.asset_id && outIds.has(r.asset_id)).reduce((s, r) => s + Number(r.quantity) * Number(r.unit_price), 0);
+  const revenue = FR_IN.reduce((s, r) => s + Number(r.quantity) * Number(r.unit_price), 0);
+  const qtySold = FR_IN.reduce((s, r) => s + Number(r.quantity), 0);
   const pct = cap > 0 ? Math.round(revenue / cap * 100) : 0;
   const net = revenue - cap;
   // Chi phí duy trì trung bình mỗi tháng (tính từ lần mua hoá chất đầu tiên đến nay, tối thiểu 1 tháng)
   let monthlyCons = 0;
-  if (cons.length) {
-    const first = Math.min(...cons.map(x => new Date(x.bought_at || x.created_at).getTime()));
+  if (cons.filter(inT).length) {
+    const first = Math.min(...cons.filter(inT).map(x => new Date(x.bought_at || x.created_at).getTime()));
     const months = Math.max(1, (Date.now() - first) / (30.44 * 86400000));
     monthlyCons = capCons / months;
   }
@@ -1068,7 +1076,7 @@ async function renderTankFinance() {
   TANK_FRAG_ROWS.forEach(r => { if (r.asset_id) { const o = (byAsset[r.asset_id] = byAsset[r.asset_id] || { q: 0, v: 0, n: 0 }); o.n += 1; o.q += Number(r.quantity); o.v += Number(r.quantity) * Number(r.unit_price); } });
   const unassigned = TANK_FRAG_ROWS.filter(r => !r.asset_id).reduce((s, r) => s + Number(r.quantity) * Number(r.unit_price), 0);
   const byProd = {}; const byMonth = {};
-  TANK_FRAG_ROWS.forEach(r => {
+  FR_IN.forEach(r => {
     const nm = r.products?.name || "—";
     (byProd[nm] = byProd[nm] || { q: 0, v: 0 }); byProd[nm].q += Number(r.quantity); byProd[nm].v += Number(r.quantity) * Number(r.unit_price);
     const d = new Date(r.orders?.created_at); const k = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
@@ -1109,13 +1117,14 @@ async function renderTankFinance() {
       return `<td style="white-space:nowrap; ${gone ? "color:var(--text-mute);" : ""}"><b>${days === 0 ? "Hôm nay" : days + " ngày"}</b>${long ? `<div class="text-mute" style="font-size:11px;">${long.trim()}</div>` : ""}${gone ? `<div class="text-mute" style="font-size:10.5px;">${x.status === "dead" ? "(đã chết)" : "(đã bán)"}</div>` : ""}</td>`;
     };
     return `
-    <div class="table-scroll"><table style="margin-top:6px;"><thead><tr><th style="width:56px;">Ảnh</th><th>${c.title}</th><th>SL</th><th>${c.costLabel}</th>${liv ? "<th>Đã bán được ▾</th><th>Lãi / lỗ con này</th>" : ""}<th>${c.dateLabel}</th>${showAge ? "<th>Đã nuôi / dùng</th>" : ""}<th>Nguồn gốc</th>${hasStatus ? "<th>Tình trạng</th>" : ""}<th></th></tr></thead>
-    <tbody>${arr.length ? arr.map(x => `<tr>
+    <div class="table-scroll"><table style="margin-top:6px;"><thead><tr><th style="width:56px;">Ảnh</th><th>${c.title}</th><th>SL</th><th>${c.costLabel}</th>${liv ? "<th>Đã bán được ▾</th><th>Lãi / lỗ con này</th>" : ""}<th>${c.dateLabel}</th>${showAge ? "<th>Đã nuôi / dùng</th>" : ""}<th>Nguồn gốc</th>${hasStatus ? "<th>Tình trạng</th>" : ""}<th title="Có tính vào giá trị bể show không">Tính vào bể</th><th></th></tr></thead>
+    <tbody>${arr.length ? arr.map(x => `<tr style="${inT(x) ? "" : "background:#fafaf3;"}">
       <td>${x.image_url ? `<img class="asset-img" src="${esc(x.image_url)}" data-full="${esc(x.image_url)}" loading="lazy" style="width:46px; height:46px; object-fit:cover; border-radius:8px; cursor:zoom-in; display:block; border:1px solid #e3e8ee;">` : `<span class="text-mute">—</span>`}</td>
-      <td>${esc(x.name)}${x.note ? `<div class="text-mute" style="font-size:11px;">${esc(x.note)}</div>` : ""}</td><td>${Number(x.qty)}</td><td>${formatVND(x.cost)}</td>
+      <td>${esc(x.name)}${inT(x) ? "" : ` <span style="font-size:10.5px; background:#fde68a; color:#92400e; border-radius:5px; padding:1px 6px; white-space:nowrap;">Ngoài bể</span>`}${x.note ? `<div class="text-mute" style="font-size:11px;">${esc(x.note)}</div>` : ""}</td><td>${Number(x.qty)}</td><td>${formatVND(x.cost)}</td>
       ${liv ? (() => { const st = byAsset[x.id] || { q: 0, v: 0, n: 0 }; const pf = st.v - Number(x.cost || 0); return `<td><span class="sold-toggle" data-id="${x.id}" style="cursor:pointer; display:inline-block;" title="Bấm để xem chi tiết các lần bán">${st.v ? `<b style="color:#16a34a;">${formatVND(st.v)}</b><div class="text-mute" style="font-size:11px;">${st.n} lần bán · ${st.q} frag ▾</div>` : `<span class="text-mute">Chưa bán</span>`}</span></td><td style="font-weight:700; color:${pf >= 0 ? "#16a34a" : "#c2410c"};">${(pf >= 0 ? "+" : "−") + formatVND(Math.abs(pf))}</td>`; })() : ""}
       <td>${x.bought_at ? formatDate(x.bought_at) : "—"}</td>${ageCell(x)}<td>${x.origin ? esc(x.origin) : "—"}</td>
       ${hasStatus ? `<td><select class="asset-status" data-id="${x.id}" style="width:auto;"><option value="active" ${x.status === "active" ? "selected" : ""}>Còn nuôi</option><option value="dead" ${x.status === "dead" ? "selected" : ""}>Đã chết</option><option value="sold" ${x.status === "sold" ? "selected" : ""}>Đã bán</option></select></td>` : ""}
+      <td><span class="asset-intank" data-id="${x.id}" data-v="${inT(x) ? 1 : 0}" title="Bấm để đổi" style="cursor:pointer; white-space:nowrap; font-size:12px; font-weight:600; padding:3px 9px; border-radius:12px; ${inT(x) ? "background:#dcfce7; color:#166534;" : "background:#e5e7eb; color:#6b7280;"}">${inT(x) ? "✔ Có" : "✕ Không"}</span></td>
       <td style="white-space:nowrap;"><span class="asset-edit" data-id="${x.id}" style="cursor:pointer; margin-right:10px;" title="Sửa">✎</span><span class="asset-del" data-id="${x.id}" style="cursor:pointer; color:var(--danger);" title="Xoá">✕</span></td></tr>${liv ? soldDetailRow(x) : ""}`).join("") : `<tr><td colspan="13" class="text-mute">Chưa có.</td></tr>`}</tbody></table></div>
     ${liv && unassigned > 0 ? `<div class="text-mute" style="font-size:11.5px; margin-top:4px;">Frag bán ra chưa gắn con mẹ: ${formatVND(unassigned)} (vào Kho, chọn "Frag cắt từ con mẹ nào" cho sản phẩm frag).</div>` : ""}
     <div class="flex gap-8" style="margin-top:8px; flex-wrap:wrap; align-items:center;">
@@ -1139,16 +1148,21 @@ async function renderTankFinance() {
         <div class="flex" style="gap:8px; flex-wrap:wrap;">
           ${kpi("San hô", formatVND(capLv))}${kpi("Cá", formatVND(capFish))}${kpi("Thiết bị phần cứng", formatVND(capHw))}${kpi("Hoá chất tiêu hao", formatVND(capCons), null, cons.length ? "TB " + formatVND(Math.round(monthlyCons)) + " / tháng" : "")}
           ${kpi("Tổng chi (vốn + duy trì)", formatVND(cap))}
-          ${kpi("Doanh thu frag đã bán", formatVND(revenue), "#16a34a")}${kpi(net >= 0 ? "Lãi hiện tại" : "Còn phải thu hồi", formatVND(Math.abs(net)), net >= 0 ? "#16a34a" : "#c2410c")}
+          ${kpi("Doanh thu frag đã bán", formatVND(revenue), "#16a34a", outCount ? "chỉ tính con trong bể" : "")}${outCount ? kpi("Frag từ con ngoài bể", formatVND(revenueOut), "#16a34a", outCount + " con · không tính vào hoà vốn") : ""}${kpi(net >= 0 ? "Lãi hiện tại" : "Còn phải thu hồi", formatVND(Math.abs(net)), net >= 0 ? "#16a34a" : "#c2410c")}
         </div>
         <div class="text-mute" style="font-size:12px; margin-top:10px;">Hoà vốn ${pct}% ${cap > 0 ? "" : "(chưa nhập chi phí)"}</div>
         <div style="height:9px; background:#e6ebf1; border-radius:5px; margin-top:4px;"><div style="height:9px; width:${Math.min(pct, 100)}%; background:${pct >= 100 ? "#16a34a" : "#0e7490"}; border-radius:5px;"></div></div>
 
-        <div style="display:flex; gap:6px; margin:16px 0 10px; flex-wrap:wrap;">
+        <div style="display:flex; gap:6px; margin:16px 0 0; align-items:center; flex-wrap:wrap;">
+          <span class="text-mute" style="font-size:12px;">Hiển thị:</span>
+          <span class="val-view" data-v="tank" style="padding:5px 11px; border-radius:14px; cursor:pointer; font-size:12.5px; font-weight:600; ${VIEW === "tank" ? "background:#0e7490; color:#fff;" : "background:#e6ebf1; color:var(--text-mute);"}">🏠 Chỉ sinh vật trong bể show</span>
+          <span class="val-view" data-v="all" style="padding:5px 11px; border-radius:14px; cursor:pointer; font-size:12.5px; font-weight:600; ${VIEW === "all" ? "background:#0e7490; color:#fff;" : "background:#e6ebf1; color:var(--text-mute);"}">Xem tất cả${outCount ? " (+" + outCount + " ngoài bể)" : ""}</span>
+        </div>
+        <div style="display:flex; gap:6px; margin:10px 0 10px; flex-wrap:wrap;">
           ${subs.map(([k, l]) => `<span class="tank-subtab" data-g="val" data-sub="${k}" style="padding:6px 12px; border-radius:8px; cursor:pointer; font-size:12.5px; font-weight:600; ${TANK_SUBS.val === k ? "background:var(--ink); color:#fff;" : "background:#e6ebf1; color:var(--text-mute);"}">${l}</span>`).join("")}
         </div>
 
-        ${sp("coral", assetTable(lv, "coral") + `
+        ${sp("coral", assetTable(lv.filter(vis), "coral") + `
           <div style="margin-top:18px;"><strong style="font-size:13.5px;">Frag bán ra từ bể này</strong>
             <div class="text-mute" style="font-size:11.5px; margin:2px 0 6px;">Tự động tính từ các đơn đã bán. Chưa trừ giảm giá chung của cả đơn.</div>
             ${TANK_FRAG_ROWS.length === 0 ? `<div class="text-mute" style="font-size:12.5px;">Chưa có frag nào bán ra. Vào Kho, chọn "Frag cắt từ con mẹ nào" cho sản phẩm frag.</div>` : `
@@ -1158,9 +1172,9 @@ async function renderTankFinance() {
             <table style="margin-top:8px;"><thead><tr><th>Tháng</th><th>SL</th><th>Doanh thu</th></tr></thead><tbody>
               ${Object.entries(byMonth).sort((a, b) => b[0].localeCompare(a[0])).map(([k, v]) => `<tr><td>${k.slice(5)}/${k.slice(0, 4)}</td><td>${v.q}</td><td>${formatVND(v.v)}</td></tr>`).join("")}</tbody></table>`}
           </div>`)}
-        ${sp("fish", `<div class="text-mute" style="font-size:12px; margin-bottom:4px;">Cá ít biến động: ghi một lần khi mua, đổi tình trạng nếu chết hoặc bán.</div>` + assetTable(fish, "fish"))}
-        ${sp("hw", assetTable(hw, "hardware"))}
-        ${sp("cons", `<div class="text-mute" style="font-size:12px; margin-bottom:4px;">Ghi mỗi lần mua hoá chất, muối, thức ăn, vật tư dùng để duy trì bể. Tổng này tính vào chi phí của bể (và trung bình mỗi tháng).</div>` + assetTable(cons, "consumable"))}
+        ${sp("fish", `<div class="text-mute" style="font-size:12px; margin-bottom:4px;">Cá ít biến động: ghi một lần khi mua, đổi tình trạng nếu chết hoặc bán.</div>` + assetTable(fish.filter(vis), "fish"))}
+        ${sp("hw", assetTable(hw.filter(vis), "hardware"))}
+        ${sp("cons", `<div class="text-mute" style="font-size:12px; margin-bottom:4px;">Ghi mỗi lần mua hoá chất, muối, thức ăn, vật tư dùng để duy trì bể. Tổng này tính vào chi phí của bể (và trung bình mỗi tháng).</div>` + assetTable(cons.filter(vis), "consumable"))}
       </div>
     </div>`;
 
@@ -1169,6 +1183,13 @@ async function renderTankFinance() {
     const row = box.querySelector(`tr[data-sold-for="${el.dataset.id}"]`); if (!row) return;
     const open = row.style.display === "none"; row.style.display = open ? "table-row" : "none";
     window.__SOLD_OPEN__ = window.__SOLD_OPEN__ || new Set(); if (open) window.__SOLD_OPEN__.add(el.dataset.id); else window.__SOLD_OPEN__.delete(el.dataset.id);
+  }));
+  box.querySelectorAll(".val-view").forEach(el => el.addEventListener("click", () => { window.__VAL_VIEW__ = el.dataset.v; renderTankFinance(); }));
+  box.querySelectorAll(".asset-intank").forEach(el => el.addEventListener("click", async () => {
+    const nv = el.dataset.v !== "1";
+    const { error } = await sb.from("tank_assets").update({ in_tank: nv }).eq("id", el.dataset.id);
+    if (error) { alert(/in_tank/i.test(error.message) ? "Chưa có cột này. Cần chạy migration-42.sql trong Supabase SQL Editor." : "Lỗi: " + error.message); return; }
+    renderTankFinance();
   }));
   box.querySelectorAll(".asset-img").forEach(el => el.addEventListener("click", () => openLightbox(el.dataset.full)));
   box.querySelectorAll(".asset-file").forEach(el => el.addEventListener("change", () => {
