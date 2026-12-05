@@ -44,6 +44,11 @@
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 10px;
 }
+.product-img-list { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 8px; margin-bottom: 4px; }
+.product-card.has-img { display: flex; gap: 11px; align-items: center; padding: 8px; }
+.product-card.has-img .pthumb { width: 64px; height: 64px; flex: none; border-radius: 9px; object-fit: cover; background: #e8edf2; cursor: zoom-in; }
+.product-card.has-img .pname { min-height: 0; margin-bottom: 3px; font-size: 13.5px; }
+@media (max-width: 600px) { .product-img-list { grid-template-columns: 1fr; } }
 .product-card {
   border: 1.5px solid var(--border); border-radius: 10px; padding: 12px;
   cursor: pointer; background: #fff; position: relative; transition: border-color .12s, transform .08s;
@@ -153,7 +158,10 @@ const DRAFT_KEY = "2d_pos_order_draft";
             <span class="badge" id="priceTypeBadge" style="background:#ecfdf5; color:var(--teal-deep);">Giá bán lẻ</span>
           </div>
           <div class="panel-body">
-            <input class="search-bar" id="productSearch" placeholder="🔍 Tìm sản phẩm theo tên hoặc SKU..." style="max-width:100%; margin-bottom:14px;">
+            <div style="display:flex; gap:8px; align-items:center; margin-bottom:14px;">
+              <input class="search-bar" id="productSearch" placeholder="🔍 Tìm sản phẩm theo tên hoặc SKU..." style="max-width:100%; margin:0; flex:1;">
+              <span class="chip" id="toggleImgBtn" style="padding:9px 12px;" title="Ẩn / hiện ảnh sản phẩm">🖼 Ảnh</span>
+            </div>
             <div class="chip-row" id="categoryChips"></div>
             <div class="product-grid" id="productGrid"></div>
           </div>
@@ -343,6 +351,24 @@ const DRAFT_KEY = "2d_pos_order_draft";
 async function loadProducts() {
   const { data } = await sb.from("products").select("*").eq("is_active", true).order("name");
   ALL_PRODUCTS = data || [];
+  // Frag chưa có ảnh riêng thì lấy ảnh của con mẹ (Giá trị bể)
+  try {
+    const ids = [...new Set(ALL_PRODUCTS.filter(p => !p.image_url && p.source_asset_id).map(p => p.source_asset_id))];
+    if (ids.length) {
+      const { data: as, error } = await sb.from("tank_assets").select("id, image_url").in("id", ids);
+      if (!error) { const m = {}; (as || []).forEach(a => { if (a.image_url) m[a.id] = a.image_url; }); ALL_PRODUCTS.forEach(p => { if (!p.image_url && m[p.source_asset_id]) p._mother_img = m[p.source_asset_id]; }); }
+    }
+  } catch (e) { console.warn("Ảnh con mẹ:", e); }
+}
+function productImg(p) { return p.image_url || p._mother_img || ""; }
+function thumbUrl(u) { return /\/products\/.*\.jpg/.test(u) && !/_t\.jpg/.test(u) ? u.replace(/\.jpg(\?.*)?$/, "_t.jpg$1") : u; }
+let SHOW_PRODUCT_IMG = (() => { try { return localStorage.getItem("pos_show_img") !== "0"; } catch (e) { return true; } })();
+function openPosImg(url) {
+  let o = document.getElementById("posLightbox"); if (o) o.remove();
+  o = document.createElement("div"); o.id = "posLightbox";
+  o.style.cssText = "position:fixed; inset:0; background:rgba(8,12,18,.93); z-index:99999; display:flex; align-items:center; justify-content:center; cursor:zoom-out;";
+  o.innerHTML = `<img src="${url}" style="max-width:96vw; max-height:92vh; object-fit:contain; border-radius:6px;"><span style="position:absolute; top:14px; right:18px; color:#fff; font-size:26px; padding:2px 10px; background:#ffffff22; border-radius:8px;">✕</span>`;
+  o.addEventListener("click", () => o.remove()); document.body.appendChild(o);
 }
 async function loadCustomers() {
   const { data } = await sb.from("customers").select("*").order("name");
@@ -876,6 +902,7 @@ function renderCategoryChips() {
 
 function renderProductGrid(filter) {
   const grid = document.getElementById("productGrid");
+  document.getElementById("toggleImgBtn")?.classList.toggle("active", SHOW_PRODUCT_IMG);
   document.getElementById("showMoreProductsRow")?.remove();
 
   const f = (filter || "").trim().toLowerCase();
@@ -890,17 +917,28 @@ function renderProductGrid(filter) {
   const showAll = PRODUCT_GRID_EXPANDED || list.length <= PRODUCT_GRID_LIMIT;
   const visibleList = showAll ? list : list.slice(0, PRODUCT_GRID_LIMIT);
 
-  grid.innerHTML = visibleList.map(p => {
+  const cardHtml = p => {
     const inCart = CART.find(i => i.product_id === p.id);
     const price = ORDER_TYPE === "wholesale" ? p.wholesale_price : p.retail_price;
     const outOfStock = Number(p.quantity) <= 0 && !isLivestockCategory(p.category);
+    const img = SHOW_PRODUCT_IMG ? productImg(p) : "";
+    const info = `<div class="pname">${p.name}</div><div class="pprice">${formatVND(price)}</div><div class="pstock">${outOfStock ? 'Hết hàng' : 'Tồn: ' + p.quantity + ' ' + (p.unit || '')}</div>`;
+    if (img) {
+      return `<div class="product-card has-img ${outOfStock ? 'out-of-stock' : ''}" data-id="${p.id}">
+      ${inCart ? `<div class="cart-badge">${inCart.quantity}</div>` : ""}
+      <img class="pthumb" loading="lazy" decoding="async" src="${thumbUrl(img)}" data-full="${img}" onerror="if(this.src!==this.dataset.full)this.src=this.dataset.full" onclick="event.stopPropagation(); openPosImg(this.dataset.full)" alt="">
+      <div style="min-width:0;">${info}</div>
+    </div>`;
+    }
     return `<div class="product-card ${outOfStock ? 'out-of-stock' : ''}" data-id="${p.id}">
       ${inCart ? `<div class="cart-badge">${inCart.quantity}</div>` : ""}
-      <div class="pname">${p.name}</div>
-      <div class="pprice">${formatVND(price)}</div>
-      <div class="pstock">${outOfStock ? 'Hết hàng' : 'Tồn: ' + p.quantity + ' ' + (p.unit || '')}</div>
+      ${info}
     </div>`;
-  }).join("");
+  };
+  // Sản phẩm có ảnh xếp lên đầu thành danh sách dòng, còn lại là thẻ chữ như cũ
+  const withImg = SHOW_PRODUCT_IMG ? visibleList.filter(p => productImg(p)) : [];
+  const noImg = SHOW_PRODUCT_IMG ? visibleList.filter(p => !productImg(p)) : visibleList;
+  grid.innerHTML = (withImg.length ? `<div class="product-img-list">${withImg.map(cardHtml).join("")}</div>` : "") + noImg.map(cardHtml).join("");
 
   if (!showAll) {
     grid.insertAdjacentHTML("afterend", `<div class="show-more-row" id="showMoreProductsRow">▼ Xem thêm ${list.length - PRODUCT_GRID_LIMIT} sản phẩm</div>`);
@@ -914,6 +952,12 @@ function renderProductGrid(filter) {
     el.addEventListener("click", () => addToCart(el.dataset.id));
   });
 }
+
+document.addEventListener("click", e => {
+  if (!e.target.closest || !e.target.closest("#toggleImgBtn")) return;
+  SHOW_PRODUCT_IMG = !SHOW_PRODUCT_IMG; try { localStorage.setItem("pos_show_img", SHOW_PRODUCT_IMG ? "1" : "0"); } catch (err) {}
+  renderProductGrid(document.getElementById("productSearch").value);
+});
 
 function addToCart(productId) {
   const p = ALL_PRODUCTS.find(x => x.id === productId);
