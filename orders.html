@@ -964,7 +964,7 @@ function addToCart(productId) {
   if (!p) return;
   const existing = CART.find(i => i.product_id === productId);
   if (existing) {
-    if (existing.quantity >= Number(p.quantity)) { alert(`Chỉ còn ${p.quantity} ${p.unit || ''} trong kho.`); return; }
+    if (existing.quantity >= Number(p.quantity) && !isLivestockCategory(p.category)) { alert(`Chỉ còn ${p.quantity} ${p.unit || ''} trong kho.`); return; }
     existing.quantity += 1;
     showAddToast(p.name, existing.quantity);
   } else {
@@ -985,7 +985,7 @@ function changeQty(productId, delta) {
   const newQty = item.quantity + delta;
   if (newQty <= 0) {
     CART = CART.filter(i => i.product_id !== productId);
-  } else if (newQty > item.max_qty) {
+  } else if (newQty > item.max_qty && !isLivestockCategory(item.category)) {
     alert(`Chỉ còn ${item.max_qty} ${item.unit || ''} trong kho.`);
     return;
   } else {
