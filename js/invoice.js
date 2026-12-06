@@ -33,7 +33,9 @@ async function openInvoice(orderId) {
     <div style="display:flex; gap:10px;">${btn("small", "In nhỏ", "Bill K80 · máy in nhiệt")}${btn("large", "In lớn", "Khổ A4")}</div>
     <div style="text-align:right; margin-top:12px;"><span id="invCancel" style="cursor:pointer; color:#64748b; font-size:13px; padding:6px 10px;">Đóng</span></div></div>`;
   document.body.appendChild(o);
-  o.addEventListener("click", e => { if (e.target === o || e.target.id === "invCancel") o.remove(); });
+  const escPick = e => { if (e.key === "Escape") { o.remove(); document.removeEventListener("keydown", escPick); } };
+  document.addEventListener("keydown", escPick);
+  o.addEventListener("click", e => { if (e.target === o || e.target.id === "invCancel") { o.remove(); document.removeEventListener("keydown", escPick); } });
   o.querySelectorAll("button[data-k]").forEach(b => b.addEventListener("click", async () => {
     const k = b.dataset.k; try { localStorage.setItem("pos_invoice_size", k); } catch (e) {}
     // mở cửa sổ ngay trong lúc bấm để không bị chặn pop-up
@@ -128,6 +130,9 @@ function showOrderDone(orderCode, orderId) {
     <button id="odPrint" style="width:100%; padding:13px; border:none; border-radius:11px; background:#0d9488; color:#fff; font-size:15px; font-weight:700; cursor:pointer; font-family:inherit;">🖨 In / PDF hoá đơn</button>
     <button id="odClose" style="width:100%; padding:11px; margin-top:8px; border:1px solid #d8dde5; border-radius:11px; background:#fff; font-size:14px; cursor:pointer; font-family:inherit;">Xong, đơn mới</button></div>`;
   document.body.appendChild(o);
+  const escDone = e => { if (e.key === "Escape") { o.remove(); document.removeEventListener("keydown", escDone); } };
+  document.addEventListener("keydown", escDone);
+  o.addEventListener("click", e => { if (e.target === o) { o.remove(); document.removeEventListener("keydown", escDone); } });
   o.querySelector("#odClose").addEventListener("click", () => o.remove());
   o.querySelector("#odPrint").addEventListener("click", () => { o.remove(); openInvoice(orderId); });
 }
