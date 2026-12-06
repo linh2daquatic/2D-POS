@@ -298,6 +298,12 @@ let RC_ACTIVE_CATEGORY = "";
               <select id="f_asset"><option value="">— Không phải frag —</option></select>
               <p class="text-mute" style="font-size:11.5px; margin-top:4px;">Chọn một lần ở đây. Bể tự lấy theo con mẹ. Bán hàng như bình thường, doanh thu tự tính cho con mẹ và bể đó trong tab Tài chính của bể.</p>
             </div>
+            <div class="field"><label>Mức giá nhanh (tuỳ chọn, tối đa 3) — hiện thành nút bấm ở màn hình bán hàng</label>
+              <div id="tierRows">
+                ${[0,1,2].map(i => `<div style="display:flex; gap:8px; margin-bottom:6px;"><input id="f_tier_l${i}" placeholder="Tên mức (VD: Nhỏ / màu thường)" style="flex:2;"><input id="f_tier_p${i}" type="number" min="0" placeholder="Giá" style="flex:1;"></div>`).join("")}
+              </div>
+              <p class="text-mute" style="font-size:11.5px; margin-top:2px;">Để trống = sản phẩm thường. Nhân viên vẫn sửa giá tay được trong đơn hàng.</p>
+            </div>
             <div class="field"><label>Ảnh sản phẩm (hiện ở màn hình bán hàng, để trống nếu không cần)</label>
               <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
                 <img id="f_img_prev" style="width:72px; height:72px; object-fit:cover; border-radius:10px; border:1px solid var(--border); display:none;">
@@ -795,6 +801,10 @@ async function openModal(id) {
   document.getElementById("f_pcd").value = p?.profit_cost_discount ?? "";
   fillAssetOptions(p?.source_asset_id);
   {
+    const tiers = Array.isArray(p?.price_tiers) ? p.price_tiers : [];
+    [0, 1, 2].forEach(i => { document.getElementById("f_tier_l" + i).value = tiers[i]?.label || ""; document.getElementById("f_tier_p" + i).value = tiers[i]?.price ?? ""; });
+  }
+  {
     const pv = document.getElementById("f_img_prev");
     document.getElementById("f_img").value = ""; document.getElementById("f_img_rm").checked = false;
     pv.style.display = p?.image_url ? "block" : "none"; if (p?.image_url) pv.src = p.image_url;
@@ -870,6 +880,12 @@ async function saveProduct(e) {
     if (assetVal !== "" || (editingP && "source_asset_id" in editingP)) payload.source_asset_id = assetVal || null;
   }
 
+  // Mức giá nhanh
+  {
+    const tiers = [0, 1, 2].map(i => ({ label: document.getElementById("f_tier_l" + i).value.trim(), price: Number(document.getElementById("f_tier_p" + i).value) }))
+      .filter(t => t.price > 0).map(t => ({ label: t.label || formatVND(t.price), price: t.price }));
+    payload.price_tiers = tiers.length ? tiers : null;
+  }
   // Ảnh sản phẩm
   const oldP = EDIT_ID ? ALL_PRODUCTS.find(x => x.id === EDIT_ID) : null;
   let oldImgToRemove = null;
@@ -894,6 +910,7 @@ async function saveProduct(e) {
   if (!error && oldImgToRemove) await removeProductImage(oldImgToRemove);
   if (error && payload.image_url) await removeProductImage(payload.image_url);
   if (error && /image_url/i.test(error.message)) { alert("Chưa có cột ảnh. Cần chạy migration-43.sql trong Supabase SQL Editor."); return; }
+  if (error && /price_tiers/i.test(error.message)) { alert("Chưa có cột mức giá. Cần chạy migration-44.sql trong Supabase SQL Editor."); return; }
   if (error) {
     alert("Lỗi khi lưu: " + error.message + (String(error.message).includes("source_tank_id") ? "\n\n(Cần chạy migration-32.sql trong Supabase SQL Editor trước.)" : ""));
     return;
