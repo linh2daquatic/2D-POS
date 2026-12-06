@@ -70,6 +70,14 @@
   gap: 10px;
 }
 .product-img-list { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 8px; margin-bottom: 4px; }
+.product-card.has-tiers { padding: 8px; }
+.product-card.has-tiers .pthumb { width: 56px; height: 56px; flex: none; border-radius: 9px; object-fit: cover; background: #e8edf2; cursor: zoom-in; }
+.product-card.has-tiers .pname { min-height: 0; margin-bottom: 2px; font-size: 13.5px; }
+.tier-row { display: flex; gap: 6px; margin-top: 8px; }
+.tier-btn { flex: 1; min-width: 0; text-align: center; border: 1.5px solid #14b8a6; border-radius: 9px; padding: 6px 3px; background: #f0fdfa; cursor: pointer; }
+.tier-btn:active { background: #ccfbf1; }
+.tier-btn b { display: block; font-size: 12.5px; color: #0f766e; white-space: nowrap; }
+.tier-btn span { display: block; font-size: 10.5px; color: #475569; line-height: 1.2; margin-top: 1px; }
 .product-card.has-img { display: flex; gap: 11px; align-items: center; padding: 8px; }
 .product-card.has-img .pthumb { width: 64px; height: 64px; flex: none; border-radius: 9px; object-fit: cover; background: #e8edf2; cursor: zoom-in; }
 .product-card.has-img .pname { min-height: 0; margin-bottom: 3px; font-size: 13.5px; }
@@ -958,11 +966,23 @@ function renderProductGrid(filter) {
   const visibleList = showAll ? list : list.slice(0, PRODUCT_GRID_LIMIT);
 
   const cardHtml = p => {
-    const inCart = CART.find(i => i.product_id === p.id);
+    const inCart = CART.some(i => i.product_id === p.id) ? { quantity: cartQtyOf(p.id) } : null;
     const price = ORDER_TYPE === "wholesale" ? p.wholesale_price : p.retail_price;
     const outOfStock = Number(p.quantity) <= 0 && !isLivestockCategory(p.category);
     const img = SHOW_PRODUCT_IMG ? productImg(p) : "";
     const info = `<div class="pname">${p.name}</div><div class="pprice">${formatVND(price)}</div><div class="pstock">${outOfStock ? 'Hết hàng' : 'Tồn: ' + p.quantity + ' ' + (p.unit || '')}</div>`;
+    const tiers = Array.isArray(p.price_tiers) && p.price_tiers.length ? p.price_tiers : null;
+    const tierHtml = tiers ? `<div class="tier-row">${tiers.map((t, ti) => `<div class="tier-btn" data-id="${p.id}" data-t="${ti}"><b>${formatVND(t.price)}</b><span>${t.label}</span></div>`).join("")}</div>` : "";
+    if (tiers) {
+      const info2 = `<div class="pname">${p.name}</div><div class="pstock">${outOfStock ? 'Hết hàng' : 'Tồn: ' + p.quantity + ' ' + (p.unit || '')}</div>`;
+      return `<div class="product-card has-tiers ${outOfStock ? 'out-of-stock' : ''}" data-id="${p.id}" data-tiers="1">
+      ${inCart ? `<div class="cart-badge">${inCart.quantity}</div>` : ""}
+      <div style="display:flex; gap:11px; align-items:center;">
+        ${img ? `<img class="pthumb" loading="lazy" decoding="async" src="${thumbUrl(img)}" data-full="${img}" onerror="if(this.src!==this.dataset.full)this.src=this.dataset.full" onclick="event.stopPropagation(); openPosImg(this.dataset.full)" alt="">` : ""}
+        <div style="min-width:0;">${info2}</div>
+      </div>${tierHtml}
+    </div>`;
+    }
     if (img) {
       return `<div class="product-card has-img ${outOfStock ? 'out-of-stock' : ''}" data-id="${p.id}">
       ${inCart ? `<div class="cart-badge">${inCart.quantity}</div>` : ""}
@@ -976,8 +996,9 @@ function renderProductGrid(filter) {
     </div>`;
   };
   // Sản phẩm có ảnh xếp lên đầu thành danh sách dòng, còn lại là thẻ chữ như cũ
-  const withImg = SHOW_PRODUCT_IMG ? visibleList.filter(p => productImg(p)) : [];
-  const noImg = SHOW_PRODUCT_IMG ? visibleList.filter(p => !productImg(p)) : visibleList;
+  const hasTiers = p => Array.isArray(p.price_tiers) && p.price_tiers.length;
+  const withImg = visibleList.filter(p => hasTiers(p) || (SHOW_PRODUCT_IMG && productImg(p)));
+  const noImg = visibleList.filter(p => !(hasTiers(p) || (SHOW_PRODUCT_IMG && productImg(p))));
   grid.innerHTML = (withImg.length ? `<div class="product-img-list">${withImg.map(cardHtml).join("")}</div>` : "") + noImg.map(cardHtml).join("");
 
   if (!showAll) {
@@ -988,8 +1009,11 @@ function renderProductGrid(filter) {
     });
   }
 
-  grid.querySelectorAll(".product-card:not(.out-of-stock)").forEach(el => {
+  grid.querySelectorAll(".product-card:not(.out-of-stock):not([data-tiers])").forEach(el => {
     el.addEventListener("click", () => addToCart(el.dataset.id));
+  });
+  grid.querySelectorAll(".tier-btn").forEach(el => {
+    el.addEventListener("click", e => { e.stopPropagation(); if (el.closest(".out-of-stock")) return; addToCart(el.dataset.id, Number(el.dataset.t)); });
   });
 }
 
@@ -999,32 +1023,38 @@ document.addEventListener("click", e => {
   renderProductGrid(document.getElementById("productSearch").value);
 });
 
-function addToCart(productId) {
+const lid = i => i.line_id || i.product_id;   // mã dòng trong giỏ: sản phẩm thường = id sản phẩm, dòng theo mức giá = id@giá
+const cartQtyOf = pid => CART.filter(i => i.product_id === pid).reduce((s, i) => s + i.quantity, 0);
+
+function addToCart(productId, tierIdx) {
   const p = ALL_PRODUCTS.find(x => x.id === productId);
   if (!p) return;
-  const existing = CART.find(i => i.product_id === productId);
+  const tier = tierIdx !== undefined && Array.isArray(p.price_tiers) ? p.price_tiers[tierIdx] : null;
+  const key = tier ? `${p.id}@${tier.price}` : p.id;
+  if (cartQtyOf(p.id) >= Number(p.quantity) && !isLivestockCategory(p.category) && CART.some(i => i.product_id === p.id)) { alert(`Chỉ còn ${p.quantity} ${p.unit || ''} trong kho.`); return; }
+  const existing = CART.find(i => lid(i) === key);
   if (existing) {
-    if (existing.quantity >= Number(p.quantity) && !isLivestockCategory(p.category)) { alert(`Chỉ còn ${p.quantity} ${p.unit || ''} trong kho.`); return; }
     existing.quantity += 1;
-    showAddToast(p.name, existing.quantity);
+    showAddToast(existing.name, existing.quantity);
   } else {
     CART.push({
-      product_id: p.id, name: p.name, unit: p.unit, category: p.category || '', max_qty: Number(p.quantity),
-      quantity: 1, unit_price: ORDER_TYPE === "wholesale" ? Number(p.wholesale_price) : Number(p.retail_price)
+      line_id: key, product_id: p.id, name: tier ? `${p.name} · ${tier.label}` : p.name, unit: p.unit, category: p.category || '', max_qty: Number(p.quantity),
+      quantity: 1, unit_price: tier ? Number(tier.price) : (ORDER_TYPE === "wholesale" ? Number(p.wholesale_price) : Number(p.retail_price)),
+      priceEdited: !!tier   // giá theo mức đã chọn: không bị ghi đè khi đổi khách / loại đơn
     });
-    showAddToast(p.name, 1);
+    showAddToast(tier ? `${p.name} · ${tier.label}` : p.name, 1);
   }
   renderProductGrid(document.getElementById("productSearch").value);
   renderCart();
 }
 
-function changeQty(productId, delta) {
-  const item = CART.find(i => i.product_id === productId);
+function changeQty(lineId, delta) {
+  const item = CART.find(i => lid(i) === lineId);
   if (!item) return;
   const newQty = item.quantity + delta;
   if (newQty <= 0) {
-    CART = CART.filter(i => i.product_id !== productId);
-  } else if (newQty > item.max_qty && !isLivestockCategory(item.category)) {
+    CART = CART.filter(i => lid(i) !== lineId);
+  } else if (cartQtyOf(item.product_id) + delta > item.max_qty && !isLivestockCategory(item.category)) {
     alert(`Chỉ còn ${item.max_qty} ${item.unit || ''} trong kho.`);
     return;
   } else {
@@ -1080,10 +1110,10 @@ function renderGroupDiscount() {
   });
 }
 
-function editItemPrice(productId) {
-  const item = CART.find(i => i.product_id === productId);
+function editItemPrice(lineId) {
+  const item = CART.find(i => lid(i) === lineId);
   if (!item) return;
-  EDIT_ITEM_ID = productId;
+  EDIT_ITEM_ID = lineId;
 
   document.getElementById("epTitle").textContent = item.name;
   document.getElementById("epOriginalPrice").textContent = formatVND(cartBasePrice(item));
@@ -1100,7 +1130,7 @@ function setEpDiscType(type) {
 }
 
 function applyEpDiscount() {
-  const item = CART.find(i => i.product_id === EDIT_ITEM_ID);
+  const item = CART.find(i => lid(i) === EDIT_ITEM_ID);
   if (!item) return;
   const val = Number(document.getElementById("ep_discValue").value || 0);
   if (val <= 0) { alert("Nhập số giảm giá trước đã."); return; }
@@ -1111,7 +1141,7 @@ function applyEpDiscount() {
 }
 
 function saveEpPrice() {
-  const item = CART.find(i => i.product_id === EDIT_ITEM_ID);
+  const item = CART.find(i => lid(i) === EDIT_ITEM_ID);
   if (!item) return;
   const newPrice = Number(document.getElementById("ep_newPrice").value);
   if (isNaN(newPrice) || newPrice < 0) { alert("Giá không hợp lệ."); return; }
@@ -1153,14 +1183,14 @@ function renderCart() {
       <div class="cart-line">
         <div class="cl-info">
           <div class="cl-name">${item.name} ${noCost ? '<span title="Chưa nhập giá vốn cho sản phẩm này — lãi gộp sẽ tính sai" style="color:var(--warning);">⚠️</span>' : ''}</div>
-          <div class="cl-price cl-price-edit" data-id="${item.product_id}">✎ ${Number(item.discount_percent) > 0 ? `<s style="color:var(--text-mute); font-weight:400;">${formatVND(item.list_price)}</s> <span style="background:#fee2e2; color:var(--danger); font-weight:700; padding:1px 6px; border-radius:6px; font-size:11.5px;">-${Number(item.discount_percent)}%</span> → ` : ""}${formatVND(item.unit_price)} / ${item.unit || 'cái'}</div>
+          <div class="cl-price cl-price-edit" data-id="${lid(item)}">✎ ${Number(item.discount_percent) > 0 ? `<s style="color:var(--text-mute); font-weight:400;">${formatVND(item.list_price)}</s> <span style="background:#fee2e2; color:var(--danger); font-weight:700; padding:1px 6px; border-radius:6px; font-size:11.5px;">-${Number(item.discount_percent)}%</span> → ` : ""}${formatVND(item.unit_price)} / ${item.unit || 'cái'}</div>
         </div>
         <div class="cl-stepper">
-          <button data-id="${item.product_id}" data-d="-1">−</button>
+          <button data-id="${lid(item)}" data-d="-1">−</button>
           <span>${item.quantity}</span>
-          <button data-id="${item.product_id}" data-d="1">+</button>
+          <button data-id="${lid(item)}" data-d="1">+</button>
         </div>
-        <span class="cl-remove" data-id="${item.product_id}">✕</span>
+        <span class="cl-remove" data-id="${lid(item)}">✕</span>
       </div>
     `;
     }).join("");
@@ -1168,7 +1198,7 @@ function renderCart() {
       btn.addEventListener("click", () => changeQty(btn.dataset.id, Number(btn.dataset.d)));
     });
     wrap.querySelectorAll(".cl-remove").forEach(btn => {
-      btn.addEventListener("click", () => { CART = CART.filter(i => i.product_id !== btn.dataset.id); renderProductGrid(document.getElementById("productSearch").value); renderCart(); });
+      btn.addEventListener("click", () => { CART = CART.filter(i => lid(i) !== btn.dataset.id); renderProductGrid(document.getElementById("productSearch").value); renderCart(); });
     });
     wrap.querySelectorAll(".cl-price-edit").forEach(el => {
       el.addEventListener("click", () => editItemPrice(el.dataset.id));
@@ -1367,8 +1397,11 @@ async function finalizeOrder({ subtotal, discountAmount, discountValue, total, c
     return;
   }
 
-  for (const item of CART) {
-    const p = ALL_PRODUCTS.find(x => x.id === item.product_id);
+  const qtyByProduct = {};
+  CART.forEach(i => { qtyByProduct[i.product_id] = (qtyByProduct[i.product_id] || 0) + i.quantity; });
+  for (const pid of Object.keys(qtyByProduct)) {
+    const item = { product_id: pid, quantity: qtyByProduct[pid] };
+    const p = ALL_PRODUCTS.find(x => x.id === pid);
     const newQty = Number(p.quantity) - item.quantity;
     await sb.from("products").update({ quantity: newQty }).eq("id", item.product_id);
     await sb.from("inventory_log").insert({
