@@ -188,3 +188,14 @@ async function setupNotifications(profile, isOwner) {
     bell.addEventListener("click", () => Notification.requestPermission(), { once: true });
   }
 }
+
+/* Bấm Esc để đóng popup (hộp thoại .modal-overlay đang mở). Popup in hoá đơn/xem ảnh tự xử lý Esc riêng. */
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (document.getElementById("invPick") || document.getElementById("orderDonePop") || document.getElementById("posLightbox") || document.getElementById("imgLightbox")) return;
+  const open = document.querySelectorAll(".modal-overlay.open");
+  if (!open.length) return;
+  const top = open[open.length - 1];
+  const x = top.querySelector(".modal-close");
+  if (x) x.click(); else top.classList.remove("open");
+});
