@@ -73,9 +73,16 @@
 .product-card.has-tiers { padding: 8px; }
 .product-card.has-tiers .pthumb { width: 56px; height: 56px; flex: none; border-radius: 9px; object-fit: cover; background: #e8edf2; cursor: zoom-in; }
 .product-card.has-tiers .pname { min-height: 0; margin-bottom: 2px; font-size: 13.5px; }
+.product-card.has-tiers .cart-badge { display: none; }
 .tier-row { display: flex; gap: 6px; margin-top: 8px; }
 .tier-btn { flex: 1; min-width: 0; text-align: center; border: 1.5px solid #14b8a6; border-radius: 9px; padding: 6px 3px; background: #f0fdfa; cursor: pointer; }
+.tier-btn { position: relative; transition: background .1s, color .1s; }
 .tier-btn:active { background: #ccfbf1; }
+.tier-btn.sel { background: #0d9488; border-color: #0d9488; box-shadow: 0 2px 8px rgba(13,148,136,.35); }
+.tier-btn.sel b, .tier-btn.sel span { color: #fff; }
+.tier-btn .tq { position: absolute; top: -8px; right: -6px; background: #f97316; color: #fff; font-style: normal; font-size: 11px; font-weight: 700; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.product-card.in-cart { border-color: #14b8a6; background: #ecfdf5; box-shadow: 0 0 0 2px rgba(20,184,166,.22); }
+.product-card.in-cart .pname::before { content: "✓ "; color: #0d9488; font-weight: 800; }
 .tier-btn b { display: block; font-size: 12.5px; color: #0f766e; white-space: nowrap; }
 .tier-btn span { display: block; font-size: 10.5px; color: #475569; line-height: 1.2; margin-top: 1px; }
 .product-card.has-img { display: flex; gap: 11px; align-items: center; padding: 8px; }
@@ -153,6 +160,7 @@
 
 <script src="js/supabase-client.js"></script>
 <script src="js/layout.js"></script>
+<script src="js/invoice.js"></script>
 <script>
 let CURRENT_PROFILE = null;
 let ALL_PRODUCTS = [];
@@ -972,10 +980,14 @@ function renderProductGrid(filter) {
     const img = SHOW_PRODUCT_IMG ? productImg(p) : "";
     const info = `<div class="pname">${p.name}</div><div class="pprice">${formatVND(price)}</div><div class="pstock">${outOfStock ? 'Hết hàng' : 'Tồn: ' + p.quantity + ' ' + (p.unit || '')}</div>`;
     const tiers = Array.isArray(p.price_tiers) && p.price_tiers.length ? p.price_tiers : null;
-    const tierHtml = tiers ? `<div class="tier-row">${tiers.map((t, ti) => `<div class="tier-btn" data-id="${p.id}" data-t="${ti}"><b>${formatVND(t.price)}</b><span>${t.label}</span></div>`).join("")}</div>` : "";
+    const tierHtml = tiers ? `<div class="tier-row">${tiers.map((t, ti) => {
+      const q = CART.filter(i => lid(i) === `${p.id}@${t.price}`).reduce((a, i) => a + i.quantity, 0);
+      const lbl = "";
+      return `<div class="tier-btn ${q ? "sel" : ""}" data-id="${p.id}" data-t="${ti}">${q ? `<i class="tq">${q}</i>` : ""}<b>${formatVND(t.price)}</b>${lbl}</div>`;
+    }).join("")}</div>` : "";
     if (tiers) {
       const info2 = `<div class="pname">${p.name}</div><div class="pstock">${outOfStock ? 'Hết hàng' : 'Tồn: ' + p.quantity + ' ' + (p.unit || '')}</div>`;
-      return `<div class="product-card has-tiers ${outOfStock ? 'out-of-stock' : ''}" data-id="${p.id}" data-tiers="1">
+      return `<div class="product-card has-tiers ${inCart ? 'in-cart' : ''} ${outOfStock ? 'out-of-stock' : ''}" data-id="${p.id}" data-tiers="1">
       ${inCart ? `<div class="cart-badge">${inCart.quantity}</div>` : ""}
       <div style="display:flex; gap:11px; align-items:center;">
         ${img ? `<img class="pthumb" loading="lazy" decoding="async" src="${thumbUrl(img)}" data-full="${img}" onerror="if(this.src!==this.dataset.full)this.src=this.dataset.full" onclick="event.stopPropagation(); openPosImg(this.dataset.full)" alt="">` : ""}
@@ -984,13 +996,13 @@ function renderProductGrid(filter) {
     </div>`;
     }
     if (img) {
-      return `<div class="product-card has-img ${outOfStock ? 'out-of-stock' : ''}" data-id="${p.id}">
+      return `<div class="product-card has-img ${inCart ? 'in-cart' : ''} ${outOfStock ? 'out-of-stock' : ''}" data-id="${p.id}">
       ${inCart ? `<div class="cart-badge">${inCart.quantity}</div>` : ""}
       <img class="pthumb" loading="lazy" decoding="async" src="${thumbUrl(img)}" data-full="${img}" onerror="if(this.src!==this.dataset.full)this.src=this.dataset.full" onclick="event.stopPropagation(); openPosImg(this.dataset.full)" alt="">
       <div style="min-width:0;">${info}</div>
     </div>`;
     }
-    return `<div class="product-card ${outOfStock ? 'out-of-stock' : ''}" data-id="${p.id}">
+    return `<div class="product-card ${inCart ? 'in-cart' : ''} ${outOfStock ? 'out-of-stock' : ''}" data-id="${p.id}">
       ${inCart ? `<div class="cart-badge">${inCart.quantity}</div>` : ""}
       ${info}
     </div>`;
@@ -1038,11 +1050,11 @@ function addToCart(productId, tierIdx) {
     showAddToast(existing.name, existing.quantity);
   } else {
     CART.push({
-      line_id: key, product_id: p.id, name: tier ? `${p.name} · ${tier.label}` : p.name, unit: p.unit, category: p.category || '', max_qty: Number(p.quantity),
+      line_id: key, product_id: p.id, name: p.name, unit: p.unit, category: p.category || '', max_qty: Number(p.quantity),
       quantity: 1, unit_price: tier ? Number(tier.price) : (ORDER_TYPE === "wholesale" ? Number(p.wholesale_price) : Number(p.retail_price)),
       priceEdited: !!tier   // giá theo mức đã chọn: không bị ghi đè khi đổi khách / loại đơn
     });
-    showAddToast(tier ? `${p.name} · ${tier.label}` : p.name, 1);
+    showAddToast(p.name, 1);
   }
   renderProductGrid(document.getElementById("productSearch").value);
   renderCart();
@@ -1446,7 +1458,7 @@ async function finalizeOrder({ subtotal, discountAmount, discountValue, total, c
   clearDraft();
   await loadProducts();
   resetOrderState();
-  alert(`Đã tạo đơn hàng ${orderCode} thành công!`);
+  showOrderDone(orderCode, order.id);
 }
 </script>
 </body>
