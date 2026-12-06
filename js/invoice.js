@@ -96,7 +96,7 @@ async function buildInvoiceHtml(orderId, size) {
       .box{border:none;border-top:1px dashed #94a3b8;border-radius:0;padding:6px 0;margin-top:6px} .guide{flex-direction:column;text-align:center}`
     : `@page{size:A4;margin:0} body{font-size:13px;padding:14mm}
       .hd{display:flex;justify-content:space-between;border-bottom:3px solid #0d9488;padding-bottom:10px} .hd b.nm{font-size:26px;letter-spacing:.5px}
-      table{width:100%;border-collapse:collapse;margin-top:14px} th{background:#0f172a;color:#fff;text-align:left;padding:7px 8px;font-size:12px} td{padding:8px;border-bottom:1px solid #e5e7eb}
+      table{width:100%;border-collapse:collapse;margin-top:14px} th{background:#eef2f6;color:#0f172a;text-align:left;padding:7px 8px;font-size:12px;border-top:1.5px solid #94a3b8;border-bottom:1.5px solid #94a3b8} td{padding:8px;border-bottom:1px solid #e5e7eb}
       .tot{width:48%;margin-left:52%;margin-top:10px} .sign{display:flex;justify-content:space-around;margin-top:30px;text-align:center}`}
     @media print{ body{-webkit-print-color-adjust:exact;print-color-adjust:exact} }`;
 
