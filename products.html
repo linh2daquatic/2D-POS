@@ -298,16 +298,16 @@ let RC_ACTIVE_CATEGORY = "";
               <select id="f_asset"><option value="">— Không phải frag —</option></select>
               <p class="text-mute" style="font-size:11.5px; margin-top:4px;">Chọn một lần ở đây. Bể tự lấy theo con mẹ. Bán hàng như bình thường, doanh thu tự tính cho con mẹ và bể đó trong tab Tài chính của bể.</p>
             </div>
-            <div class="field"><label>Mức giá nhanh (tuỳ chọn, tối đa 3) — hiện thành nút bấm ở màn hình bán hàng</label>
+            <div class="field"><label>Mức giá nhanh (tuỳ chọn, tối đa 3 giá) — hiện thành nút bấm ở màn hình bán hàng</label>
               <div id="tierRows">
-                ${[0,1,2].map(i => `<div style="display:flex; gap:8px; margin-bottom:6px;"><input id="f_tier_l${i}" placeholder="Tên mức (VD: Nhỏ / màu thường)" style="flex:2;"><input id="f_tier_p${i}" type="number" min="0" placeholder="Giá" style="flex:1;"></div>`).join("")}
+                ${[0,1,2].map(i => `<div style="display:flex; gap:8px; margin-bottom:6px;"><input id="f_tier_p${i}" type="number" min="0" placeholder="Giá mức ${i + 1}" style="flex:1;"></div>`).join("")}
               </div>
               <p class="text-mute" style="font-size:11.5px; margin-top:2px;">Để trống = sản phẩm thường. Nhân viên vẫn sửa giá tay được trong đơn hàng.</p>
             </div>
             <div class="field"><label>Ảnh sản phẩm (hiện ở màn hình bán hàng, để trống nếu không cần)</label>
               <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
                 <img id="f_img_prev" style="width:72px; height:72px; object-fit:cover; border-radius:10px; border:1px solid var(--border); display:none;">
-                <label class="btn btn-secondary btn-mini" style="cursor:pointer;">📷 Chụp / chọn ảnh<input id="f_img" type="file" accept="image/*" style="display:none;"></label>
+                <label class="btn btn-secondary btn-mini" style="cursor:pointer;">📷 Chụp / chọn ảnh<input id="f_img" type="file" accept="image/*,.heic,.heif" style="display:none;"></label>
                 <label id="f_img_rm_wrap" style="font-size:12.5px; display:none;"><input type="checkbox" id="f_img_rm"> Xoá ảnh</label>
               </div>
               <p class="text-mute" style="font-size:11.5px; margin-top:4px;">Frag đã chọn con mẹ ở trên sẽ tự lấy ảnh của con mẹ (trong Giá trị bể) nếu chưa có ảnh riêng.</p>
@@ -802,7 +802,7 @@ async function openModal(id) {
   fillAssetOptions(p?.source_asset_id);
   {
     const tiers = Array.isArray(p?.price_tiers) ? p.price_tiers : [];
-    [0, 1, 2].forEach(i => { document.getElementById("f_tier_l" + i).value = tiers[i]?.label || ""; document.getElementById("f_tier_p" + i).value = tiers[i]?.price ?? ""; });
+    [0, 1, 2].forEach(i => { document.getElementById("f_tier_p" + i).value = tiers[i]?.price ?? ""; });
   }
   {
     const pv = document.getElementById("f_img_prev");
@@ -813,9 +813,26 @@ async function openModal(id) {
   document.getElementById("f_pcd_wrap").style.display = CURRENT_PROFILE.role === "owner" ? "" : "none";
   document.getElementById("modalOverlay").classList.add("open");
 }
-document.addEventListener("change", e => {
+/* Ảnh HEIC/HEIF (iPhone): Chrome/Edge không đọc được, nên tự đổi sang JPEG trước khi xử lý (chỉ tải thư viện khi gặp file HEIC) */
+async function ensureDecodable(file) {
+  const isHeic = /hei[cf]/i.test(file.type || "") || /\.(heic|heif)$/i.test(file.name || "");
+  if (!isHeic) return file;
+  const url = URL.createObjectURL(file);
+  try { await new Promise((ok, no) => { const i = new Image(); i.onload = ok; i.onerror = no; i.src = url; }); return file; }   // Safari đọc được sẵn
+  catch (e) { /* cần đổi */ } finally { URL.revokeObjectURL(url); }
+  if (!window.heic2any) await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"; s.onload = ok; s.onerror = () => no(new Error("Không tải được bộ đổi ảnh HEIC (cần có mạng)")); document.head.appendChild(s); });
+  const out = await window.heic2any({ blob: file, toType: "image/jpeg", quality: 0.9 });
+  const blob = Array.isArray(out) ? out[0] : out;
+  return new File([blob], (file.name || "anh").replace(/\.(heic|heif)$/i, "") + ".jpg", { type: "image/jpeg" });
+}
+document.addEventListener("change", async e => {
   if (e.target && e.target.id === "f_img" && e.target.files[0]) {
-    const pv = document.getElementById("f_img_prev"); pv.src = URL.createObjectURL(e.target.files[0]); pv.style.display = "block";
+    const inp = e.target;
+    try {
+      const f = await ensureDecodable(inp.files[0]);
+      if (f !== inp.files[0]) { const dt = new DataTransfer(); dt.items.add(f); inp.files = dt.files; }
+    } catch (err) { alert("Không đọc được ảnh HEIC: " + (err.message || err)); inp.value = ""; return; }
+    const pv = document.getElementById("f_img_prev"); pv.src = URL.createObjectURL(inp.files[0]); pv.style.display = "block";
   }
 });
 /* Ảnh sản phẩm: lưu 2 bản (đầy đủ ~1000px và thu nhỏ ~260px cho màn hình bán hàng) trong kho "tank-assets" */
@@ -882,7 +899,7 @@ async function saveProduct(e) {
 
   // Mức giá nhanh
   {
-    const tiers = [0, 1, 2].map(i => ({ label: document.getElementById("f_tier_l" + i).value.trim(), price: Number(document.getElementById("f_tier_p" + i).value) }))
+    const tiers = [0, 1, 2].map(i => ({ label: "", price: Number(document.getElementById("f_tier_p" + i).value) }))
       .filter(t => t.price > 0).map(t => ({ label: t.label || formatVND(t.price), price: t.price }));
     payload.price_tiers = tiers.length ? tiers : null;
   }
