@@ -893,7 +893,7 @@ async function renderCarePay() {
   </details>`;
   box.querySelector("details").addEventListener("toggle", e => { window.__CP_OPEN__ = e.target.open; });
   box.querySelectorAll(".cp-chip").forEach(el => el.addEventListener("click", () => { CARE_PAY_FILTER = el.dataset.f; renderCarePay(); }));
-  box.querySelectorAll(".cp-stmt").forEach(el => el.addEventListener("click", () => { const t = ALL_TANKS.find(x => x.id === el.dataset.id); openCareStatement({ customerId: t?.customer_id || null, tankId: t?.id }); }));
+  box.querySelectorAll(".cp-stmt").forEach(el => el.addEventListener("click", () => { const t = ALL_TANKS.find(x => x.id === el.dataset.id); if (typeof openCareStatement !== "function") { alert("Thiếu file js/statement.js trên GitHub. Hãy upload statement.js vào thư mục js/ rồi Ctrl+F5."); return; } openCareStatement({ customerId: t?.customer_id || null, tankId: t?.id }); }));
   box.querySelectorAll(".cp-pay").forEach(el => el.addEventListener("click", () => openCarePayModal(el.dataset.id)));
 }
 
