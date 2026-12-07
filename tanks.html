@@ -77,6 +77,9 @@
 
 <script src="js/supabase-client.js"></script>
 <script src="js/layout.js"></script>
+<script src="js/invoice.js"></script>
+<script src="js/statement.js"></script>
+<script src="js/dropimg.js"></script>
 <script>
 let CURRENT_PROFILE = null;
 let ALL_TANKS = [];
@@ -164,6 +167,7 @@ const SLOTS = [{ key: "sang", label: "Sáng" }, { key: "chieu", label: "Chiều"
         <div class="modal-body">
           <form id="tankForm">
             <div class="field"><label>Tên bể *</label><input id="tk_name" required></div>
+            <label style="display:flex; gap:8px; align-items:center; font-size:13px; margin:2px 0 10px; cursor:pointer;"><input type="checkbox" id="tk_exempt"> Bể của shop — không theo dõi thanh toán chăm sóc</label>
             <div class="field"><label>Khách hàng (nếu là bể của khách)</label>
               <select id="tk_customer"><option value="">— Bể của shop —</option></select>
             </div>
@@ -581,6 +585,7 @@ function openTankModal(id) {
   document.getElementById("tk_customer").innerHTML = `<option value="">— Bể của shop —</option>` +
     ALL_CUSTOMERS_TK.map(c => `<option value="${c.id}" ${c.id === t?.customer_id ? 'selected' : ''}>${c.name}</option>`).join("");
   document.getElementById("tk_notes").value = t?.notes || "";
+  document.getElementById("tk_exempt").checked = !!t?.care_exempt;
   document.getElementById("tankModal").classList.add("open");
 }
 
@@ -591,6 +596,7 @@ async function saveTank(e) {
     customer_id: document.getElementById("tk_customer").value || null,
     notes: document.getElementById("tk_notes").value.trim() || null,
   };
+  if ("care_exempt" in (ALL_TANKS[0] || {})) payload.care_exempt = document.getElementById("tk_exempt").checked;
   const btn = document.getElementById("tankSaveBtn");
   btn.disabled = true; btn.textContent = "Đang lưu...";
 
@@ -828,18 +834,32 @@ function carePayBarHtml(cs) {
   return `<div style="display:flex; justify-content:space-between; gap:6px; align-items:center; background:${bg}; color:${fg}; border-radius:7px; padding:5px 8px; margin:6px 0 2px; font-size:11.5px; font-weight:600;"><span>${a}</span><span style="font-weight:500; opacity:.9;">${b}</span></div>`;
 }
 
+let CUST_DEBT = {};
+async function loadCustDebts() {
+  CUST_DEBT = {};
+  if (CURRENT_PROFILE.role !== "owner") return;
+  const cids = [...new Set(ALL_TANKS.map(t => t.customer_id).filter(Boolean))]; if (!cids.length) return;
+  try {
+    const o = await sb.from("orders").select("customer_id, total_amount, paid_amount").eq("status", "completed").in("customer_id", cids).limit(5000);
+    (o.data || []).forEach(x => { const d = Number(x.total_amount) - Number(x.paid_amount); if (d > 0) CUST_DEBT[x.customer_id] = (CUST_DEBT[x.customer_id] || 0) + d; });
+    const m = await sb.from("customer_debts").select("customer_id, amount, paid_amount").in("customer_id", cids);
+    (m.data || []).forEach(x => { const d = Number(x.amount) - Number(x.paid_amount || 0); if (d > 0) CUST_DEBT[x.customer_id] = (CUST_DEBT[x.customer_id] || 0) + d; });
+  } catch (e) { CUST_DEBT = {}; }
+}
 async function loadCarePayments() {
   const r = await sb.from("tank_care_payments").select("*").order("created_at", { ascending: false }).limit(500);
   CARE_PAY_MISSING = !!r.error;
   CARE_PAYMENTS = r.error ? [] : (r.data || []);
+  await loadCustDebts();
 }
 
 async function renderCarePay() {
   const box = document.getElementById("carePayBox"); if (!box) return;
   const isOwner = CURRENT_PROFILE.role === "owner";
+  if (isOwner && !window.__debtLoaded) { window.__debtLoaded = true; await loadCustDebts(); }
   const migrated = ALL_TANKS.length === 0 || ALL_TANKS.some(t => "care_paid_until" in t);
   if (!migrated) { box.innerHTML = isOwner ? `<div class="text-mute" style="font-size:12.5px;">💳 Theo dõi thanh toán chăm sóc: cần chạy migration-39.sql trong Supabase SQL Editor.</div>` : ""; return; }
-  const rows = ALL_TANKS.map(t => ({ t, cs: careStatus(t) })).filter(x => x.cs)
+  const rows = ALL_TANKS.filter(t => !t.care_exempt).map(t => ({ t, cs: careStatus(t) })).filter(x => x.cs)
     .sort((a, b) => {
       const ka = a.cs.state === "none" ? 1e9 : a.cs.days, kb = b.cs.state === "none" ? 1e9 : b.cs.days;
       return ka - kb || (a.t.name || "").localeCompare(b.t.name || "", "vi");
@@ -859,7 +879,8 @@ async function renderCarePay() {
       ${isOwner ? `<td style="padding:9px 10px; text-align:right;">${Number(t.care_fee) > 0 ? formatVND(t.care_fee) : "—"}</td>` : ""}
       <td style="padding:9px 10px;">${cs.until ? cpDate(cs.until) : "—"}</td>
       <td style="padding:9px 10px;"><span style="background:${bg}; color:${fg}; padding:3px 10px; border-radius:12px; font-size:12px; font-weight:700; white-space:nowrap;">${cs.state === "none" ? "Chưa ghi nhận" : cs.state === "bad" ? "Trễ " + (-cs.days) + " ngày" : "Còn " + cs.days + " ngày"}</span></td>
-      ${isOwner ? `<td style="padding:9px 10px; text-align:right; white-space:nowrap;"><button class="btn ${cs.state === "ok" ? "btn-secondary" : "btn-primary"} btn-mini cp-pay" data-id="${t.id}">+ Ghi nhận TT</button></td>` : ""}
+      ${isOwner ? `<td style="padding:9px 10px; text-align:right; font-weight:700; color:#c93c3c;">${CUST_DEBT[t.customer_id] > 0 ? formatVND(CUST_DEBT[t.customer_id]) : '<span class="text-mute" style="font-weight:400;">—</span>'}</td>` : ""}
+      ${isOwner ? `<td style="padding:9px 10px; text-align:right; white-space:nowrap;"><button class="btn btn-secondary btn-mini cp-stmt" data-id="${t.id}">🖨 In sao kê</button> <button class="btn ${cs.state === "ok" ? "btn-secondary" : "btn-primary"} btn-mini cp-pay" data-id="${t.id}">+ Ghi nhận TT</button></td>` : ""}
     </tr>`;
   }).join("");
   box.innerHTML = `<details class="panel" ${window.__CP_OPEN__ === false ? "" : "open"} style="background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.07); padding:12px 14px;">
@@ -867,11 +888,12 @@ async function renderCarePay() {
       <span class="text-mute" style="font-weight:500; font-size:12px; margin-left:8px;">${cnt.bad ? `<span style="color:#c93c3c; font-weight:700;">${cnt.bad} quá hạn</span> · ` : ""}${cnt.warn ? `<span style="color:#c2701a; font-weight:700;">${cnt.warn} sắp hết hạn</span> · ` : ""}${cnt.none ? cnt.none + " chưa ghi nhận · " : ""}${rows.length} bể</span></summary>
     <div style="display:flex; gap:8px; flex-wrap:wrap; margin:12px 0 8px;">${chip("all", "Tất cả (" + rows.length + ")")}${chip("soon", "⚠ Sắp hết / quá hạn (" + (cnt.warn + cnt.bad) + ")")}${chip("bad", "⛔ Quá hạn (" + cnt.bad + ")")}${chip("none", "Chưa ghi nhận (" + cnt.none + ")")}</div>
     <div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:13px;"><thead><tr style="text-align:left; font-size:11px; color:var(--text-mute); text-transform:uppercase;">
-      <th style="padding:6px 10px;">Bể / khách</th><th style="padding:6px 10px;">Lịch chăm</th>${isOwner ? '<th style="padding:6px 10px; text-align:right;">Phí / tháng</th>' : ""}<th style="padding:6px 10px;">Đã TT đến</th><th style="padding:6px 10px;">Còn lại</th>${isOwner ? "<th></th>" : ""}</tr></thead>
-      <tbody>${body || `<tr><td colspan="6" class="text-mute" style="padding:12px;">Không có bể nào trong mục này.</td></tr>`}</tbody></table></div>
+      <th style="padding:6px 10px;">Bể / khách</th><th style="padding:6px 10px;">Lịch chăm</th>${isOwner ? '<th style="padding:6px 10px; text-align:right;">Phí / tháng</th>' : ""}<th style="padding:6px 10px;">Đã TT đến</th><th style="padding:6px 10px;">Còn lại</th>${isOwner ? '<th style="padding:6px 10px; text-align:right; color:#c93c3c;">Nợ mua hàng</th><th></th>' : ""}</tr></thead>
+      <tbody>${body || `<tr><td colspan="8" class="text-mute" style="padding:12px;">Không có bể nào trong mục này.</td></tr>`}</tbody></table></div>
   </details>`;
   box.querySelector("details").addEventListener("toggle", e => { window.__CP_OPEN__ = e.target.open; });
   box.querySelectorAll(".cp-chip").forEach(el => el.addEventListener("click", () => { CARE_PAY_FILTER = el.dataset.f; renderCarePay(); }));
+  box.querySelectorAll(".cp-stmt").forEach(el => el.addEventListener("click", () => { const t = ALL_TANKS.find(x => x.id === el.dataset.id); openCareStatement({ customerId: t?.customer_id || null, tankId: t?.id }); }));
   box.querySelectorAll(".cp-pay").forEach(el => el.addEventListener("click", () => openCarePayModal(el.dataset.id)));
 }
 
