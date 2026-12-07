@@ -3,8 +3,9 @@
    - Đang mở cửa sổ có ô chọn ảnh: Ctrl+V dán ảnh (chụp màn hình / copy ảnh) cũng được
    - Ảnh HEIC vẫn được đổi sang JPEG ở bước xử lý sẵn có. */
 (function () {
+  window.__DROPIMG__ = true;
   const isImg = f => f && (/^image\//.test(f.type) || /\.(heic|heif|jpe?g|png|webp|gif)$/i.test(f.name || ""));
-  const zoneOf = inp => inp.closest(".field, tr") || (inp.parentElement && inp.parentElement.parentElement) || inp.parentElement;
+  const zoneOf = inp => inp.closest(".field, tr") || (inp.closest("label") && inp.closest("label").parentElement) || inp.parentElement;
   const visibleInputs = () => [...document.querySelectorAll('input[type="file"]')].filter(i => /image|heic|heif/i.test(i.accept || "") && !i.disabled && (i.closest(".modal-overlay.open") || !i.closest(".modal-overlay")) && zoneOf(i) && zoneOf(i).offsetParent !== null);
   function give(inp, file) {
     try { const dt = new DataTransfer(); dt.items.add(file); inp.files = dt.files; inp.dispatchEvent(new Event("change", { bubbles: true })); return true; } catch (e) { return false; }
