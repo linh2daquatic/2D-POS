@@ -67,7 +67,7 @@ tr.sub td{background:#fafbfc;-webkit-print-color-adjust:exact;print-color-adjust
 .red{color:#c93c3c}.foot{margin-top:18px;font-size:11px;color:#64748b}tr{page-break-inside:avoid}`;
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Sao kê ${_stEsc(cust?.name || "")}</title><style>${css}</style></head><body><div class="pg">
 <div class="top"><div><h1>${_stEsc(C.name)}</h1><div>${_stEsc(C.address || "")}</div><div>Hotline: ${(C.hotlines || []).join(" - ")}${C.website ? " · " + _stEsc(C.website) : ""}</div></div><div style="text-align:right"><b style="font-size:15px">PHIẾU SAO KÊ</b><div>Ngày ${_stDate(new Date())}</div></div></div>
-<div style="margin-top:10px"><b>Khách hàng: ${_stEsc(cust?.name || "—")}</b>${cust?.phone ? " · " + _stEsc(cust.phone) : ""}${cust?.address ? "<div>" + _stEsc(cust.address) + "</div>" : ""}${tanks.length ? "<div>Bể chăm sóc: " + tanks.map(t => _stEsc(t.name)).join(", ") + "</div>" : ""}</div>
+<div style="margin-top:10px"><b>Khách hàng: ${_stEsc(cust?.name || "—")}</b>${cust?.phone ? " · " + _stEsc(cust.phone) : ""}${cust?.address ? "<div>" + _stEsc(cust.address) + "</div>" : ""}</div>
 <div class="sec"><span>A. Phí chăm sóc chưa thanh toán</span><span>${_stMoney(careTotal)}</span></div>
 <table><tr><th style="width:80px">Ngày</th><th>Hạng mục</th><th class="r" style="width:110px">Số tiền</th></tr>${careRows || `<tr><td colspan="3" style="color:#94a3b8">Không có phí chăm sóc quá hạn.</td></tr>`}</table>
 <div class="sec"><span>B. Hàng hoá, sinh vật chưa thanh toán</span><span>${_stMoney(goodsTotal)}</span></div>
