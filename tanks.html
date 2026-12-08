@@ -833,6 +833,7 @@ function cpAddMonths(iso, months) {
   return dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0");
 }
 function careStatus(t) {
+  if (t.care_exempt) return null;   // bể của shop: không theo dõi thanh toán
   const hasSched = ALL_CARE_SCHEDULE.some(x => x.tank_id === t.id);
   if (!hasSched && !t.care_paid_until) return null;
   if (!t.care_paid_until) return { state: "none", until: null, days: null };
@@ -897,17 +898,9 @@ function openExtraModal(tankId) {
 async function markExtraPaid(id) {
   const x = EXTRA_ITEMS.find(i => i.id === id); if (!x) return;
   const t = ALL_TANKS.find(a => a.id === x.tank_id) || {};
-  const toFund = confirm(`Đã thu ${formatVND(x.amount)} cho "${x.name}" (${t.name || ""})?\n\nOK = đánh dấu đã thu.`);
-  if (!toFund) return;
-  const fund = confirm("Có ghi khoản thu này vào Quỹ không?\n\nOK = ghi vào Quỹ (tiền chuyển khoản)\nHuỷ = chỉ đánh dấu đã thu, không ghi Quỹ (khi tiền đã được ghi ở nơi khác)");
-  let txId = null;
-  if (fund) {
-    const tx = await sb.from("cash_transactions").insert({ type: "income", method: "transfer", category: "Hạng mục ngoài POS", amount: x.amount, note: `${x.name} · ${t.name || ""}`, created_by: CURRENT_PROFILE.id }).select("id").single();
-    if (tx.error) { alert("Lỗi ghi Quỹ: " + tx.error.message); return; }
-    txId = tx.data.id;
-  }
-  const r = await sb.from("tank_extra_items").update({ status: "paid", paid_on: cpToday(), tx_id: txId }).eq("id", id);
-  if (r.error) { if (txId) await sb.from("cash_transactions").delete().eq("id", txId); alert("Lỗi: " + r.error.message); return; }
+  if (!confirm(`Đã thu ${formatVND(x.amount)} cho "${x.name}" (${t.name || ""})?\n\nChỉ đánh dấu đã thu để bỏ khỏi danh sách chưa thanh toán. Không ghi vào Quỹ và không tính vào Dashboard.`)) return;
+  const r = await sb.from("tank_extra_items").update({ status: "paid", paid_on: cpToday(), tx_id: null }).eq("id", id);
+  if (r.error) { alert("Lỗi: " + r.error.message); return; }
   await loadExtraItems(); window.__debtLoaded = false; renderCarePay();
 }
 async function delExtra(id) {
@@ -958,7 +951,7 @@ async function renderCarePay() {
     const days = [...new Set(sched.map(x => DAY_NAMES[x.day_of_week]))].join(", ");
     const slot = (SLOTS.find(x => x.key === sched[0]?.time_slot) || {}).label || "";
     return `<tr style="border-top:1px solid #eef2f6;">
-      <td style="padding:9px 10px;"><b>${cpEsc(t.name)}</b>${t.customers?.name ? `<div class="text-mute" style="font-size:11.5px;">👤 ${cpEsc(t.customers.name)} <span class="cp-link" data-id="${t.id}" style="cursor:pointer; color:#0d9488;" title="Đổi khách">✎</span></div>` : (isOwner ? `<div><span class="cp-link" data-id="${t.id}" style="cursor:pointer; font-size:11.5px; color:#c2701a; font-weight:700;">🔗 Gắn khách hàng POS</span></div>` : "")}${extraHtml(t, isOwner)}</td>
+      <td style="padding:9px 10px;"><b>${cpEsc(t.name)}</b>${(t.customers?.name || (ALL_CUSTOMERS_TK.find(c => c.id === t.customer_id) || {}).name) ? `<div class="text-mute" style="font-size:11.5px;">👤 ${cpEsc(t.customers?.name || (ALL_CUSTOMERS_TK.find(c => c.id === t.customer_id) || {}).name)} ${isOwner ? `<span class="cp-link" data-id="${t.id}" style="cursor:pointer; color:#0d9488;" title="Đổi khách">✎</span>` : ""}</div>` : (isOwner ? `<div><span class="cp-link" data-id="${t.id}" style="cursor:pointer; font-size:11.5px; color:#c2701a; font-weight:700;">🔗 Gắn khách hàng POS</span></div>` : "")}${extraHtml(t, isOwner)}</td>
       <td style="padding:9px 10px; font-size:12.5px;">${days ? cpEsc(days) + (slot ? " · " + cpEsc(slot) : "") : "—"}</td>
       ${isOwner ? `<td style="padding:9px 10px; text-align:right;">${Number(t.care_fee) > 0 ? formatVND(t.care_fee) : "—"}</td>` : ""}
       <td style="padding:9px 10px;">${cs.until ? cpDate(cs.until) : "—"}</td>
@@ -1019,7 +1012,7 @@ async function openCarePayModal(tankId) {
     <div class="field"><label>Ghi chú</label><input id="cp_note" style="${f}" placeholder="Không bắt buộc"></div>
     <div class="hint" style="font-size:12px;">Chỉ muốn nhập ngày đã thanh toán sẵn có (khách cũ)? Để "Số tháng" = 0 rồi sửa ô "Đã thanh toán đến", bấm Lưu: sẽ không ghi thu vào Quỹ.</div>
     <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;"><button class="btn btn-secondary" id="cp_cancel">Hủy</button><button class="btn btn-primary" id="cp_save">Lưu</button></div>
-    ${hist.length ? `<div style="margin-top:16px; border-top:1px solid var(--border); padding-top:10px; font-size:12.5px;"><b>Lịch sử thanh toán</b>${hist.slice(0, 8).map((p, i) => `<div style="display:flex; justify-content:space-between; gap:8px; padding:5px 0; border-bottom:1px dashed #eef2f6;"><span>${cpDate(p.paid_on)} · ${Number(p.months)} tháng · ${formatVND(p.amount)} → đến ${p.paid_until ? cpDate(p.paid_until) : "—"}</span>${i === 0 ? `<button class="btn btn-secondary btn-mini" data-undo="${p.id}">↩ Hủy</button>` : ""}</div>`).join("")}</div>` : ""}`;
+    ${hist.length ? `<div style="margin-top:16px; border-top:1px solid var(--border); padding-top:10px; font-size:12.5px;"><b>Lịch sử thanh toán</b>${hist.slice(0, 8).map((p, i) => `<div style="display:flex; justify-content:space-between; gap:8px; padding:5px 0; border-bottom:1px dashed #eef2f6;"><span>${cpDate(p.paid_on)} · ${Number(p.months)} tháng · ${formatVND(p.amount)} → đến ${p.paid_until ? cpDate(p.paid_until) : "—"}${p.note ? ` · <i>${cpEsc(p.note)}</i>` : ""}</span><span style="white-space:nowrap;"><button class="btn btn-secondary btn-mini" data-editpay="${p.id}" data-latest="${i === 0 ? 1 : 0}">✎ Sửa</button>${i === 0 ? ` <button class="btn btn-secondary btn-mini" data-undo="${p.id}">↩ Hủy</button>` : ""}</span></div>`).join("")}</div>` : ""}`;
   const recompute = () => {
     const mo = Number(document.getElementById("cp_months").value) || 0;
     const po = document.getElementById("cp_paidon").value || today;
@@ -1033,6 +1026,7 @@ async function openCarePayModal(tankId) {
   document.getElementById("cp_cancel").addEventListener("click", () => m.classList.remove("open"));
   document.getElementById("cp_save").addEventListener("click", saveCarePay);
   document.querySelectorAll("[data-undo]").forEach(el => el.addEventListener("click", () => undoCarePay(el.dataset.undo)));
+  document.querySelectorAll("[data-editpay]").forEach(el => el.addEventListener("click", () => editCarePayment(el.dataset.editpay, el.dataset.latest === "1")));
   m.classList.add("open");
 }
 
@@ -1063,6 +1057,33 @@ async function saveCarePay() {
     await loadTanks(); renderTankOverview(); renderCarePay();
   } catch (e) { alert("Lỗi: " + (e.message || e) + "\n(Cần chạy migration-39.sql trong Supabase SQL Editor.)"); }
   btn.disabled = false;
+}
+
+function editCarePayment(payId, isLatest) {
+  const p = CARE_PAYMENTS.find(x => x.id === payId); if (!p) return;
+  let m = document.getElementById("editPayModal");
+  if (!m) { m = document.createElement("div"); m.className = "modal-overlay"; m.id = "editPayModal"; document.body.appendChild(m); }
+  const f = "width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:8px;";
+  m.innerHTML = `<div class="modal-box"><div class="modal-header"><h3>✎ Sửa lần thanh toán</h3><span class="modal-close" id="ep_close">✕</span></div><div class="modal-body">
+    <div style="display:flex; gap:8px;"><div class="field" style="flex:1;"><label>Số tháng</label><input id="ep_months" type="number" min="0" step="any" value="${Number(p.months) || 0}" style="${f}"></div>
+    <div class="field" style="flex:1;"><label>Số tiền đã thu (đ)</label><input id="ep_amount" type="number" min="0" step="any" value="${Number(p.amount) || 0}" style="${f}"></div></div>
+    <div style="display:flex; gap:8px;"><div class="field" style="flex:1;"><label>Ngày thu</label><input id="ep_paidon" type="date" value="${p.paid_on || ""}" style="${f}"></div>
+    <div class="field" style="flex:1;"><label>Đã thanh toán đến</label><input id="ep_until" type="date" value="${p.paid_until || ""}" style="${f}"></div></div>
+    <div class="field"><label>Ghi chú</label><input id="ep_note" value="${cpEsc(p.note || "")}" placeholder="VD: Thanh toán 50% gói" style="${f}"></div>
+    ${p.tx_id ? `<div class="text-mute" style="font-size:12px;">Lần này đã ghi vào Quỹ — sửa số tiền sẽ cập nhật cả khoản thu trong Quỹ.</div>` : ""}
+    <div style="text-align:right; margin-top:10px;"><button class="btn btn-secondary" id="ep_cancel">Huỷ</button> <button class="btn btn-primary" id="ep_save">Lưu</button></div></div></div>`;
+  m.classList.add("open");
+  const close = () => m.classList.remove("open");
+  document.getElementById("ep_close").onclick = close; document.getElementById("ep_cancel").onclick = close;
+  document.getElementById("ep_save").onclick = async () => {
+    const v = id => document.getElementById(id).value;
+    const upd = { months: Number(v("ep_months")) || 0, amount: Number(v("ep_amount")) || 0, paid_on: v("ep_paidon") || p.paid_on, paid_until: v("ep_until") || null, note: v("ep_note").trim() || null };
+    const r = await sb.from("tank_care_payments").update(upd).eq("id", p.id);
+    if (r.error) { alert("Lỗi: " + r.error.message); return; }
+    if (p.tx_id) await sb.from("cash_transactions").update({ amount: upd.amount }).eq("id", p.tx_id);
+    if (isLatest) await sb.from("tanks").update({ care_paid_until: upd.paid_until }).eq("id", p.tank_id);
+    close(); await loadTanks(); renderTankOverview(); renderCarePay(); openCarePayModal(p.tank_id);
+  };
 }
 
 async function undoCarePay(payId) {
