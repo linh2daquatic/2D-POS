@@ -834,6 +834,68 @@ function carePayBarHtml(cs) {
   return `<div style="display:flex; justify-content:space-between; gap:6px; align-items:center; background:${bg}; color:${fg}; border-radius:7px; padding:5px 8px; margin:6px 0 2px; font-size:11.5px; font-weight:600;"><span>${a}</span><span style="font-weight:500; opacity:.9;">${b}</span></div>`;
 }
 
+let EXTRA_ITEMS = [], EXTRA_MISSING = false;
+async function loadExtraItems() {
+  const r = await sb.from("tank_extra_items").select("*").eq("status", "unpaid").order("item_date", { ascending: false }).limit(1000);
+  EXTRA_MISSING = !!r.error; EXTRA_ITEMS = r.error ? [] : (r.data || []);
+}
+function extraHtml(t, isOwner) {
+  const list = EXTRA_ITEMS.filter(x => x.tank_id === t.id);
+  const rows = list.map(x => `<div style="display:flex; gap:6px; align-items:center; font-size:11.5px; margin-top:3px; color:#92400e; background:#fef3c7; border-radius:6px; padding:3px 7px;">
+    <span style="flex:1;">🔧 ${cpDate(x.item_date)} · ${cpEsc(x.name)}${Number(x.qty) !== 1 ? " ×" + x.qty : ""}${x.note ? " · " + cpEsc(x.note) : ""}</span><b>${isOwner ? formatVND(x.amount) : ""}</b>
+    ${isOwner ? `<span class="ex-paid" data-id="${x.id}" style="cursor:pointer; color:#166534; font-weight:700;" title="Đánh dấu đã thu">✔ Đã thu</span><span class="ex-del" data-id="${x.id}" style="cursor:pointer; color:#c93c3c;" title="Xoá">✕</span>` : ""}</div>`).join("");
+  return rows + `<div style="margin-top:4px;"><span class="ex-add" data-id="${t.id}" style="cursor:pointer; font-size:11.5px; color:#0d9488; font-weight:700;">+ Hạng mục ngoài POS</span></div>`;
+}
+function openExtraModal(tankId) {
+  const t = ALL_TANKS.find(x => x.id === tankId); if (!t) return;
+  if (EXTRA_MISSING) { alert("Cần chạy migration-46.sql trong Supabase SQL Editor trước."); return; }
+  let m = document.getElementById("extraModal");
+  if (!m) { m = document.createElement("div"); m.className = "modal-overlay"; m.id = "extraModal"; document.body.appendChild(m); }
+  const f = "width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:8px;";
+  m.innerHTML = `<div class="modal-box"><div class="modal-header"><h3>🔧 Hạng mục ngoài POS · ${cpEsc(t.name)}</h3><span class="modal-close" id="ex_close">✕</span></div><div class="modal-body">
+    <div class="field"><label>Tên hạng mục *</label><input id="ex_name" placeholder="VD: Lắp thêm bơm, công chuyển bể, thay ống" style="${f}"></div>
+    <div style="display:flex; gap:8px;"><div class="field" style="flex:1;"><label>Số lượng</label><input id="ex_qty" type="number" min="0" step="any" value="1" style="${f}"></div>
+    <div class="field" style="flex:2;"><label>Thành tiền (đ) *</label><input id="ex_amount" type="number" min="0" step="any" style="${f}"></div></div>
+    <div class="field"><label>Ngày</label><input id="ex_date" type="date" value="${cpToday()}" style="${f}"></div>
+    <div class="field"><label>Ghi chú</label><input id="ex_note" style="${f}"></div>
+    <div style="text-align:right; margin-top:10px;"><button class="btn btn-secondary" id="ex_cancel">Huỷ</button> <button class="btn btn-primary" id="ex_save">Lưu (chưa thu)</button></div></div></div>`;
+  m.classList.add("open");
+  const close = () => m.classList.remove("open");
+  document.getElementById("ex_close").onclick = close; document.getElementById("ex_cancel").onclick = close;
+  setTimeout(() => document.getElementById("ex_name").focus(), 50);
+  document.getElementById("ex_save").onclick = async () => {
+    const name = document.getElementById("ex_name").value.trim(), amount = Number(document.getElementById("ex_amount").value) || 0;
+    if (!name) { alert("Nhập tên hạng mục."); return; }
+    if (amount <= 0) { alert("Nhập thành tiền."); return; }
+    const btn = document.getElementById("ex_save"); btn.disabled = true;
+    const r = await sb.from("tank_extra_items").insert({ tank_id: t.id, name, qty: Number(document.getElementById("ex_qty").value) || 1, amount, item_date: document.getElementById("ex_date").value || cpToday(), note: document.getElementById("ex_note").value.trim() || null, created_by: CURRENT_PROFILE.id });
+    btn.disabled = false;
+    if (r.error) { alert("Lỗi: " + r.error.message); return; }
+    close(); await loadExtraItems(); window.__debtLoaded = false; renderCarePay();
+  };
+}
+async function markExtraPaid(id) {
+  const x = EXTRA_ITEMS.find(i => i.id === id); if (!x) return;
+  const t = ALL_TANKS.find(a => a.id === x.tank_id) || {};
+  const toFund = confirm(`Đã thu ${formatVND(x.amount)} cho "${x.name}" (${t.name || ""})?\n\nOK = đánh dấu đã thu.`);
+  if (!toFund) return;
+  const fund = confirm("Có ghi khoản thu này vào Quỹ không?\n\nOK = ghi vào Quỹ (tiền chuyển khoản)\nHuỷ = chỉ đánh dấu đã thu, không ghi Quỹ (khi tiền đã được ghi ở nơi khác)");
+  let txId = null;
+  if (fund) {
+    const tx = await sb.from("cash_transactions").insert({ type: "income", method: "transfer", category: "Hạng mục ngoài POS", amount: x.amount, note: `${x.name} · ${t.name || ""}`, created_by: CURRENT_PROFILE.id }).select("id").single();
+    if (tx.error) { alert("Lỗi ghi Quỹ: " + tx.error.message); return; }
+    txId = tx.data.id;
+  }
+  const r = await sb.from("tank_extra_items").update({ status: "paid", paid_on: cpToday(), tx_id: txId }).eq("id", id);
+  if (r.error) { if (txId) await sb.from("cash_transactions").delete().eq("id", txId); alert("Lỗi: " + r.error.message); return; }
+  await loadExtraItems(); window.__debtLoaded = false; renderCarePay();
+}
+async function delExtra(id) {
+  if (!confirm("Xoá hạng mục này?")) return;
+  const r = await sb.from("tank_extra_items").delete().eq("id", id);
+  if (r.error) { alert("Lỗi: " + r.error.message); return; }
+  await loadExtraItems(); window.__debtLoaded = false; renderCarePay();
+}
 let CUST_DEBT = {};
 async function loadCustDebts() {
   CUST_DEBT = {};
@@ -844,6 +906,7 @@ async function loadCustDebts() {
     (o.data || []).forEach(x => { const d = Number(x.total_amount) - Number(x.paid_amount); if (d > 0) CUST_DEBT[x.customer_id] = (CUST_DEBT[x.customer_id] || 0) + d; });
     const m = await sb.from("customer_debts").select("customer_id, amount, paid_amount").in("customer_id", cids);
     (m.data || []).forEach(x => { const d = Number(x.amount) - Number(x.paid_amount || 0); if (d > 0) CUST_DEBT[x.customer_id] = (CUST_DEBT[x.customer_id] || 0) + d; });
+    EXTRA_ITEMS.forEach(x => { const t = ALL_TANKS.find(a => a.id === x.tank_id); if (t && t.customer_id) CUST_DEBT[t.customer_id] = (CUST_DEBT[t.customer_id] || 0) + Number(x.amount); });
   } catch (e) { CUST_DEBT = {}; }
 }
 async function loadCarePayments() {
@@ -856,6 +919,7 @@ async function loadCarePayments() {
 async function renderCarePay() {
   const box = document.getElementById("carePayBox"); if (!box) return;
   const isOwner = CURRENT_PROFILE.role === "owner";
+  if (!window.__extraLoaded) { window.__extraLoaded = true; await loadExtraItems(); }
   if (isOwner && !window.__debtLoaded) { window.__debtLoaded = true; await loadCustDebts(); }
   const migrated = ALL_TANKS.length === 0 || ALL_TANKS.some(t => "care_paid_until" in t);
   if (!migrated) { box.innerHTML = isOwner ? `<div class="text-mute" style="font-size:12.5px;">💳 Theo dõi thanh toán chăm sóc: cần chạy migration-39.sql trong Supabase SQL Editor.</div>` : ""; return; }
@@ -874,7 +938,7 @@ async function renderCarePay() {
     const days = [...new Set(sched.map(x => DAY_NAMES[x.day_of_week]))].join(", ");
     const slot = (SLOTS.find(x => x.key === sched[0]?.time_slot) || {}).label || "";
     return `<tr style="border-top:1px solid #eef2f6;">
-      <td style="padding:9px 10px;"><b>${cpEsc(t.name)}</b>${t.customers?.name ? `<div class="text-mute" style="font-size:11.5px;">👤 ${cpEsc(t.customers.name)}</div>` : ""}</td>
+      <td style="padding:9px 10px;"><b>${cpEsc(t.name)}</b>${t.customers?.name ? `<div class="text-mute" style="font-size:11.5px;">👤 ${cpEsc(t.customers.name)}</div>` : ""}${extraHtml(t, isOwner)}</td>
       <td style="padding:9px 10px; font-size:12.5px;">${days ? cpEsc(days) + (slot ? " · " + cpEsc(slot) : "") : "—"}</td>
       ${isOwner ? `<td style="padding:9px 10px; text-align:right;">${Number(t.care_fee) > 0 ? formatVND(t.care_fee) : "—"}</td>` : ""}
       <td style="padding:9px 10px;">${cs.until ? cpDate(cs.until) : "—"}</td>
@@ -894,6 +958,9 @@ async function renderCarePay() {
   box.querySelector("details").addEventListener("toggle", e => { window.__CP_OPEN__ = e.target.open; });
   box.querySelectorAll(".cp-chip").forEach(el => el.addEventListener("click", () => { CARE_PAY_FILTER = el.dataset.f; renderCarePay(); }));
   box.querySelectorAll(".cp-stmt").forEach(el => el.addEventListener("click", () => { const t = ALL_TANKS.find(x => x.id === el.dataset.id); if (typeof openCareStatement !== "function") { alert("Thiếu file js/statement.js trên GitHub. Hãy upload statement.js vào thư mục js/ rồi Ctrl+F5."); return; } openCareStatement({ customerId: t?.customer_id || null, tankId: t?.id }); }));
+  box.querySelectorAll(".ex-add").forEach(el => el.addEventListener("click", () => openExtraModal(el.dataset.id)));
+  box.querySelectorAll(".ex-paid").forEach(el => el.addEventListener("click", () => markExtraPaid(el.dataset.id)));
+  box.querySelectorAll(".ex-del").forEach(el => el.addEventListener("click", () => delExtra(el.dataset.id)));
   box.querySelectorAll(".cp-pay").forEach(el => el.addEventListener("click", () => openCarePayModal(el.dataset.id)));
 }
 
