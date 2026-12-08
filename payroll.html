@@ -447,7 +447,7 @@ function staffDetailHtml(s) {
       }
       if (st.allowance) rows += `<div class="pay-line"><div>Phụ cấp xăng xe</div><div></div><div></div><div class="amt">${fmt(st.allowance)}</div></div>`;
       rows += `<div class="pay-line"><div>Thưởng / phạt <input type="text" ${dis} placeholder="Ghi chú" value="${(st.adjNote || "").replace(/"/g, "&quot;")}" oninput="setField('${s.id}','adjNote',this.value,true)" style="margin-top:4px; text-align:left;"></div><div></div>
-        <div><input type="number" ${dis} value="${st.adj}" oninput="setField('${s.id}','adj',this.value)" title="Số âm = phạt"></div><div class="amt">${fmt(st.adj)}</div></div>`;
+        <div><input type="number" ${dis} id="adj_${s.id}" value="${st.adj}" oninput="setField('${s.id}','adj',this.value)" title="Số âm = phạt"></div><div class="amt">${fmt(st.adj)}</div></div>`;
     }
     const modeSel = `<div class="flex" style="gap:8px; align-items:center; margin:12px 0 4px;"><label class="hint" style="margin:0;">Cách đóng BHXH:</label>
       <select ${dis} onchange="setMode('${s.id}', this.value)" style="padding:6px 8px; border:1px solid var(--border); border-radius:6px;">
@@ -456,6 +456,8 @@ function staffDetailHtml(s) {
     return `<div style="text-align:right; margin-bottom:6px;"><button class="btn btn-secondary btn-mini" onclick="openStaff('${s.id}')">⚙ Cài đặt nhân viên</button></div>${rows}
       ${modeSel}
       <div id="bh_${s.id}">${bhxhHtml(s.id)}</div>
+      ${c.owner || paid ? "" : `<div class="flex" style="gap:8px; align-items:center; margin:10px 0 0; flex-wrap:wrap;"><label class="hint" style="margin:0;">Số thực chuyển theo báo cáo (nhập để khớp, tự chỉnh Thưởng/phạt):</label>
+        <input type="number" min="0" id="tgt_${s.id}" placeholder="VD: 9350000" style="width:160px; text-align:right; padding:6px 8px; border:1px solid var(--border); border-radius:6px;" oninput="setNetTarget('${s.id}', this.value)"></div>`}
       <div class="pay-total"><span>Lương thực nhận (tính vào Dashboard)</span><span id="total_${s.id}">${fmt(c.total)}</span></div>
       <div class="staff-actions">
         ${paid ? `<span class="hint">Đã ghi chi vào Quỹ (${e.method === "transfer" ? "chuyển khoản" : "tiền mặt"}) ngày ${formatDate(e.paid_date)}.</span>` : `
@@ -520,6 +522,17 @@ function refreshTotals() {
   });
   const tb = document.getElementById("totalsBox"); if (tb) tb.innerHTML = totalsFootHtml();
   const tl = document.getElementById("tilesBox"); if (tl) tl.innerHTML = tilesHtml();
+}
+/* Nhập số thực chuyển (lương thực nhận) → tự tính Thưởng/phạt để Lương thực nhận đúng bằng số đó */
+function setNetTarget(sid, v) {
+  const st = STATE[sid]; if (v === "" || v == null) return;
+  const target = num(v), c = calc(sid);
+  const base = c.gross - num(st.adj);                       // tổng thu nhập chưa tính Thưởng/phạt
+  const need = target + (c.shopAll ? 0 : c.emp) - base;     // thực nhận = gộp − BHXH NLĐ (nếu shop không chịu hết)
+  st.adj = Math.round(need);
+  if (!st.adjNote) st.adjNote = "Điều chỉnh theo báo cáo thực chuyển";
+  const el = document.getElementById("adj_" + sid); if (el) el.value = st.adj;
+  const nt = document.querySelector(`#total_${sid}`); refreshTotals();
 }
 function setMode(sid, v) { STATE[sid].mode = v; refreshTotals(); }
 function setCnt(sid, k, v) { STATE[sid].cnt[k] = num(v); refreshTotals(); }
