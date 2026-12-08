@@ -501,7 +501,7 @@ function renderSheet() {
   STAFF.filter(s => s.role_type !== "chu").forEach(s => {
     const e = ENTRIES[s.id], paid = e && e.status === "paid", c = calc(s.id);
     body += ledgerRow(s.id, s.name, `${ROLE_NAME[s.role_type] || ""} · ${ROLE[s.role_type] || ""}`, (paid ? paidCtl("staff", s.id, e.method, e.paid_date) : payCtl("setStaffPay", `'${s.id}',`, STATE[s.id])), `<b id="sum_${s.id}">${fmt(c.total)}</b>`, pill(paid, e && e.paid_date),
-      detBtn(s.id) + " " + (paid ? `<button class="btn btn-secondary btn-mini" onclick="undoClose('${s.id}')">↩ Hủy</button>` : `<button class="btn btn-primary btn-mini" onclick="closePayroll('${s.id}')">✔ Chốt</button>`),
+      (paid ? "" : `<button class="btn btn-secondary btn-mini" onclick="editNet('${s.id}')">✎ Sửa số tiền</button> `) + detBtn(s.id) + " " + (paid ? `<button class="btn btn-secondary btn-mini" onclick="undoClose('${s.id}')">↩ Hủy</button>` : `<button class="btn btn-primary btn-mini" onclick="closePayroll('${s.id}')">✔ Chốt</button>`),
       staffDetailHtml(s));
   });
   body += bhxhRowHtml();
@@ -524,6 +524,15 @@ function refreshTotals() {
   const tl = document.getElementById("tilesBox"); if (tl) tl.innerHTML = tilesHtml();
 }
 /* Nhập số thực chuyển (lương thực nhận) → tự tính Thưởng/phạt để Lương thực nhận đúng bằng số đó */
+function editNet(sid) {
+  const c = calc(sid), s = STAFF.find(x => x.id === sid);
+  const v = prompt(`Nhập số tiền thực chuyển cho ${s.name} (theo báo cáo).\nHiện đang là ${fmt(c.total)}.\nHệ thống tự chỉnh Thưởng/phạt cho khớp, rồi bấm ✔ Chốt.`, String(Math.round(c.total)));
+  if (v === null) return;
+  const n = Number(String(v).replace(/[^\d.-]/g, ""));
+  if (!isFinite(n) || n < 0) { alert("Số tiền không hợp lệ."); return; }
+  const t = document.getElementById("tgt_" + sid); if (t) t.value = n;
+  setNetTarget(sid, String(n));
+}
 function setNetTarget(sid, v) {
   const st = STATE[sid]; if (v === "" || v == null) return;
   const target = num(v), c = calc(sid);
