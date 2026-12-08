@@ -168,7 +168,8 @@ const SLOTS = [{ key: "sang", label: "Sáng" }, { key: "chieu", label: "Chiều"
           <form id="tankForm">
             <div class="field"><label>Tên bể *</label><input id="tk_name" required></div>
             <label style="display:flex; gap:8px; align-items:center; font-size:13px; margin:2px 0 10px; cursor:pointer;"><input type="checkbox" id="tk_exempt"> Bể của shop — không theo dõi thanh toán chăm sóc</label>
-            <div class="field"><label>Khách hàng (nếu là bể của khách)</label>
+            <div class="field"><label>Khách hàng (nếu là bể của khách) — gõ để lọc</label>
+              <input id="tk_custfilter" placeholder="Gõ tên hoặc số điện thoại khách..." style="margin-bottom:6px;">
               <select id="tk_customer"><option value="">— Bể của shop —</option></select>
             </div>
             <div class="field"><label>Ghi chú</label><textarea id="tk_notes" rows="2"></textarea></div>
@@ -352,7 +353,7 @@ async function loadTanks() {
   ALL_TANKS = data || [];
 }
 async function loadCustomersForTank() {
-  const { data } = await sb.from("customers").select("id, name").order("name");
+  const { data } = await sb.from("customers").select("id, name, phone").order("name");
   ALL_CUSTOMERS_TK = data || [];
 }
 async function loadCareSchedule() {
@@ -584,6 +585,11 @@ function openTankModal(id) {
   document.getElementById("tk_name").value = t?.name || "";
   document.getElementById("tk_customer").innerHTML = `<option value="">— Bể của shop —</option>` +
     ALL_CUSTOMERS_TK.map(c => `<option value="${c.id}" ${c.id === t?.customer_id ? 'selected' : ''}>${c.name}</option>`).join("");
+  const cf = document.getElementById("tk_custfilter");
+  if (cf) { cf.value = ""; cf.oninput = () => {
+    const q = cf.value.trim().toLowerCase(), cur = document.getElementById("tk_customer").value;
+    document.getElementById("tk_customer").innerHTML = `<option value="">— Bể của shop —</option>` + ALL_CUSTOMERS_TK.filter(c => c.id === cur || !q || (c.name || "").toLowerCase().includes(q) || (c.phone || "").includes(q)).map(c => `<option value="${c.id}" ${c.id === cur ? "selected" : ""}>${c.name}${c.phone ? " · " + c.phone : ""}</option>`).join("");
+  }; }
   document.getElementById("tk_notes").value = t?.notes || "";
   document.getElementById("tk_exempt").checked = !!t?.care_exempt;
   document.getElementById("tankModal").classList.add("open");
@@ -612,7 +618,7 @@ async function saveTank(e) {
   btn.disabled = false; btn.textContent = "Lưu";
   if (error) { alert("Lỗi: " + error.message); return; }
   document.getElementById("tankModal").classList.remove("open");
-  await loadTanks();
+  await loadTanks(); window.__debtLoaded = false; renderCarePay();
 
   if (document.getElementById("tankDetailView").style.display !== "none" && CURRENT_TANK) {
     await openTankDetail(CURRENT_TANK.id);
@@ -839,12 +845,15 @@ async function loadExtraItems() {
   const r = await sb.from("tank_extra_items").select("*").eq("status", "unpaid").order("item_date", { ascending: false }).limit(1000);
   EXTRA_MISSING = !!r.error; EXTRA_ITEMS = r.error ? [] : (r.data || []);
 }
+window.__EX_OPEN = window.__EX_OPEN || {};
 function extraHtml(t, isOwner) {
   const list = EXTRA_ITEMS.filter(x => x.tank_id === t.id);
-  const rows = list.map(x => `<div style="display:flex; gap:6px; align-items:center; font-size:11.5px; margin-top:3px; color:#92400e; background:#fef3c7; border-radius:6px; padding:3px 7px;">
-    <span style="flex:1;">🔧 ${cpDate(x.item_date)} · ${cpEsc(x.name)}${Number(x.qty) !== 1 ? " ×" + x.qty : ""}${x.note ? " · " + cpEsc(x.note) : ""}</span><b>${isOwner ? formatVND(x.amount) : ""}</b>
-    ${isOwner ? `<span class="ex-paid" data-id="${x.id}" style="cursor:pointer; color:#166534; font-weight:700;" title="Đánh dấu đã thu">✔ Đã thu</span><span class="ex-del" data-id="${x.id}" style="cursor:pointer; color:#c93c3c;" title="Xoá">✕</span>` : ""}</div>`).join("");
-  return rows + `<div style="margin-top:4px;"><span class="ex-add" data-id="${t.id}" style="cursor:pointer; font-size:11.5px; color:#0d9488; font-weight:700;">+ Hạng mục ngoài POS</span></div>`;
+  const open = !!window.__EX_OPEN[t.id], total = list.reduce((a, x) => a + Number(x.amount || 0), 0);
+  const head = list.length ? `<div class="ex-toggle" data-id="${t.id}" style="cursor:pointer; display:inline-block; margin-top:4px; font-size:11.5px; font-weight:700; color:#92400e; background:#fef3c7; border-radius:6px; padding:3px 8px;">🔧 ${list.length} hạng mục chưa thu${isOwner ? " · " + formatVND(total) : ""} ${open ? "▴" : "▾"}</div>` : "";
+  const rows = open ? list.map(x => `<div style="display:flex; gap:6px; align-items:center; font-size:11.5px; margin-top:3px; color:#92400e; background:#fffbeb; border-radius:6px; padding:3px 7px;">
+    <span style="flex:1;">${cpDate(x.item_date)} · ${cpEsc(x.name)}${Number(x.qty) !== 1 ? " ×" + x.qty : ""}${x.note ? " · " + cpEsc(x.note) : ""}</span><b>${isOwner ? formatVND(x.amount) : ""}</b>
+    ${isOwner ? `<span class="ex-paid" data-id="${x.id}" style="cursor:pointer; color:#166534; font-weight:700;" title="Đánh dấu đã thu">✔ Đã thu</span><span class="ex-del" data-id="${x.id}" style="cursor:pointer; color:#c93c3c;" title="Xoá">✕</span>` : ""}</div>`).join("") : "";
+  return head + rows + `<div style="margin-top:4px;"><span class="ex-add" data-id="${t.id}" style="cursor:pointer; font-size:11.5px; color:#0d9488; font-weight:700;">+ Hạng mục ngoài POS</span></div>`;
 }
 function openExtraModal(tankId) {
   const t = ALL_TANKS.find(x => x.id === tankId); if (!t) return;
@@ -938,7 +947,7 @@ async function renderCarePay() {
     const days = [...new Set(sched.map(x => DAY_NAMES[x.day_of_week]))].join(", ");
     const slot = (SLOTS.find(x => x.key === sched[0]?.time_slot) || {}).label || "";
     return `<tr style="border-top:1px solid #eef2f6;">
-      <td style="padding:9px 10px;"><b>${cpEsc(t.name)}</b>${t.customers?.name ? `<div class="text-mute" style="font-size:11.5px;">👤 ${cpEsc(t.customers.name)}</div>` : ""}${extraHtml(t, isOwner)}</td>
+      <td style="padding:9px 10px;"><b>${cpEsc(t.name)}</b>${t.customers?.name ? `<div class="text-mute" style="font-size:11.5px;">👤 ${cpEsc(t.customers.name)} <span class="cp-link" data-id="${t.id}" style="cursor:pointer; color:#0d9488;" title="Đổi khách">✎</span></div>` : (isOwner ? `<div><span class="cp-link" data-id="${t.id}" style="cursor:pointer; font-size:11.5px; color:#c2701a; font-weight:700;">🔗 Gắn khách hàng POS</span></div>` : "")}${extraHtml(t, isOwner)}</td>
       <td style="padding:9px 10px; font-size:12.5px;">${days ? cpEsc(days) + (slot ? " · " + cpEsc(slot) : "") : "—"}</td>
       ${isOwner ? `<td style="padding:9px 10px; text-align:right;">${Number(t.care_fee) > 0 ? formatVND(t.care_fee) : "—"}</td>` : ""}
       <td style="padding:9px 10px;">${cs.until ? cpDate(cs.until) : "—"}</td>
@@ -958,6 +967,8 @@ async function renderCarePay() {
   box.querySelector("details").addEventListener("toggle", e => { window.__CP_OPEN__ = e.target.open; });
   box.querySelectorAll(".cp-chip").forEach(el => el.addEventListener("click", () => { CARE_PAY_FILTER = el.dataset.f; renderCarePay(); }));
   box.querySelectorAll(".cp-stmt").forEach(el => el.addEventListener("click", () => { const t = ALL_TANKS.find(x => x.id === el.dataset.id); if (typeof openCareStatement !== "function") { alert("Thiếu file js/statement.js trên GitHub. Hãy upload statement.js vào thư mục js/ rồi Ctrl+F5."); return; } openCareStatement({ customerId: t?.customer_id || null, tankId: t?.id }); }));
+  box.querySelectorAll(".ex-toggle").forEach(el => el.addEventListener("click", () => { window.__EX_OPEN[el.dataset.id] = !window.__EX_OPEN[el.dataset.id]; renderCarePay(); }));
+  box.querySelectorAll(".cp-link").forEach(el => el.addEventListener("click", () => openTankModal(el.dataset.id)));
   box.querySelectorAll(".ex-add").forEach(el => el.addEventListener("click", () => openExtraModal(el.dataset.id)));
   box.querySelectorAll(".ex-paid").forEach(el => el.addEventListener("click", () => markExtraPaid(el.dataset.id)));
   box.querySelectorAll(".ex-del").forEach(el => el.addEventListener("click", () => delExtra(el.dataset.id)));
