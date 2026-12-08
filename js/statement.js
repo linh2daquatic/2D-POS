@@ -70,9 +70,11 @@ tr.sub td{background:#fafbfc;-webkit-print-color-adjust:exact;print-color-adjust
 <div style="margin-top:10px"><b>Khách hàng: ${_stEsc(cust?.name || "—")}</b>${cust?.phone ? " · " + _stEsc(cust.phone) : ""}${cust?.address ? "<div>" + _stEsc(cust.address) + "</div>" : ""}${tanks.length ? "<div>Bể chăm sóc: " + tanks.map(t => _stEsc(t.name)).join(", ") + "</div>" : ""}</div>
 <div class="sec"><span>A. Phí chăm sóc chưa thanh toán</span><span>${_stMoney(careTotal)}</span></div>
 <table><tr><th style="width:80px">Ngày</th><th>Hạng mục</th><th class="r" style="width:110px">Số tiền</th></tr>${careRows || `<tr><td colspan="3" style="color:#94a3b8">Không có phí chăm sóc quá hạn.</td></tr>`}</table>
-<div class="sec"><span>B. Hàng hoá, sinh vật, hạng mục chưa thanh toán</span><span>${_stMoney(goodsTotal + extraTotal)}</span></div>
-<table><tr><th style="width:80px">Ngày</th><th>Sản phẩm</th><th class="r" style="width:70px">SL</th><th class="r" style="width:95px">Đơn giá</th><th class="r" style="width:105px">Thành tiền</th></tr>${goodsRows || (extraRows ? "" : `<tr><td colspan="5" style="color:#94a3b8">Không có đơn còn nợ.</td></tr>`)}${extraRows}${manualRows}</table>
-<div class="sec"><span>C. Tổng kết</span><span></span></div>
+<div class="sec"><span>B. Hàng hoá, sinh vật chưa thanh toán</span><span>${_stMoney(goodsTotal)}</span></div>
+<table><tr><th style="width:80px">Ngày</th><th>Sản phẩm</th><th class="r" style="width:70px">SL</th><th class="r" style="width:95px">Đơn giá</th><th class="r" style="width:105px">Thành tiền</th></tr>${goodsRows || `<tr><td colspan="5" style="color:#94a3b8">Không có đơn còn nợ.</td></tr>`}${manualRows}</table>
+${extraRows ? `<div class="sec"><span>C. Hạng mục ngoài đơn hàng (kỹ thuật, lắp đặt...)</span><span>${_stMoney(extraTotal)}</span></div>
+<table><tr><th style="width:80px">Ngày</th><th>Hạng mục</th><th class="r" style="width:70px">SL</th><th class="r" style="width:95px">Đơn giá</th><th class="r" style="width:105px">Thành tiền</th></tr>${extraRows}</table>` : ""}
+<div class="sec"><span>${extraRows ? "D" : "C"}. Tổng kết</span><span></span></div>
 <div class="tot"><div><span>Phí chăm sóc chưa thanh toán</span><span>${_stMoney(careTotal)}</span></div><div><span>Hàng hoá chưa thanh toán (đã trừ phần trả trước)</span><span>${_stMoney(Math.max(goodsTotal - goodsPaid, 0))}</span></div>${extraTotal ? `<div><span>Hạng mục ngoài đơn hàng chưa thanh toán</span><span>${_stMoney(extraTotal)}</span></div>` : ""}${manualDebt ? `<div><span>Nợ ghi tay</span><span>${_stMoney(manualDebt)}</span></div>` : ""}<div style="font-size:15px;font-weight:700;margin-top:4px"><span>CẦN THANH TOÁN</span><span class="${debt > 0 ? "red" : ""}">${_stMoney(debt)}</span></div></div>
 <div class="foot">Cảm ơn quý khách đã tin tưởng 2D Aquatic.</div></div><script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>`;
     w.document.open(); w.document.write(html); w.document.close();
