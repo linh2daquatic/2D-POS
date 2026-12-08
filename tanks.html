@@ -167,10 +167,12 @@ const SLOTS = [{ key: "sang", label: "Sáng" }, { key: "chieu", label: "Chiều"
         <div class="modal-body">
           <form id="tankForm">
             <div class="field"><label>Tên bể *</label><input id="tk_name" required></div>
-            <label style="display:flex; gap:8px; align-items:center; font-size:13px; margin:2px 0 10px; cursor:pointer;"><input type="checkbox" id="tk_exempt"> Bể của shop — không theo dõi thanh toán chăm sóc</label>
+            <div style="display:flex; gap:8px; align-items:center; font-size:13px; margin:2px 0 12px;"><input type="checkbox" id="tk_exempt" style="width:auto; margin:0;"><label for="tk_exempt" style="margin:0; cursor:pointer; display:inline;">Bể của shop — không theo dõi thanh toán chăm sóc</label></div>
             <div class="field"><label>Khách hàng (nếu là bể của khách) — gõ để lọc</label>
               <input id="tk_custfilter" placeholder="Gõ tên hoặc số điện thoại khách..." style="margin-bottom:6px;">
-              <select id="tk_customer"><option value="">— Bể của shop —</option></select>
+              <select id="tk_customer" style="display:none;"><option value="">— Bể của shop —</option></select>
+              <div id="tk_custsel" style="font-size:13px; margin-bottom:4px;"></div>
+              <div id="tk_custlist" style="max-height:190px; overflow:auto; border:1px solid var(--border); border-radius:8px;"></div>
             </div>
             <div class="field"><label>Ghi chú</label><textarea id="tk_notes" rows="2"></textarea></div>
             <div class="flex gap-8" style="margin-top:16px; justify-content:flex-end;">
@@ -585,11 +587,20 @@ function openTankModal(id) {
   document.getElementById("tk_name").value = t?.name || "";
   document.getElementById("tk_customer").innerHTML = `<option value="">— Bể của shop —</option>` +
     ALL_CUSTOMERS_TK.map(c => `<option value="${c.id}" ${c.id === t?.customer_id ? 'selected' : ''}>${c.name}</option>`).join("");
-  const cf = document.getElementById("tk_custfilter");
-  if (cf) { cf.value = ""; cf.oninput = () => {
-    const q = cf.value.trim().toLowerCase(), cur = document.getElementById("tk_customer").value;
-    document.getElementById("tk_customer").innerHTML = `<option value="">— Bể của shop —</option>` + ALL_CUSTOMERS_TK.filter(c => c.id === cur || !q || (c.name || "").toLowerCase().includes(q) || (c.phone || "").includes(q)).map(c => `<option value="${c.id}" ${c.id === cur ? "selected" : ""}>${c.name}${c.phone ? " · " + c.phone : ""}</option>`).join("");
-  }; }
+  const cf = document.getElementById("tk_custfilter"), sel = document.getElementById("tk_customer");
+  const paint = () => {
+    const q = cf.value.trim().toLowerCase(), cur = sel.value;
+    const cc = ALL_CUSTOMERS_TK.find(c => c.id === cur);
+    document.getElementById("tk_custsel").innerHTML = cur ? `✔ Đã chọn: <b>${cpEsc(cc ? cc.name : "")}</b> <span id="tk_custclear" style="cursor:pointer; color:#c93c3c;">✕ Bỏ chọn</span>` : `<span class="text-mute">Chưa gắn khách (bể của shop)</span>`;
+    const clr = document.getElementById("tk_custclear"); if (clr) clr.onclick = () => { sel.value = ""; paint(); };
+    const list = ALL_CUSTOMERS_TK.filter(c => !q || (c.name || "").toLowerCase().includes(q) || (c.phone || "").includes(q)).slice(0, 30);
+    document.getElementById("tk_custlist").innerHTML = list.length ? list.map(c => `<div class="tk-cpick" data-id="${c.id}" style="padding:8px 10px; cursor:pointer; border-bottom:1px solid #eef2f6; ${c.id === cur ? "background:#e4f4ec;" : ""}">${cpEsc(c.name)}${c.phone ? ` <span class="text-mute">· ${cpEsc(c.phone)}</span>` : ""}</div>`).join("")
+      : `<div class="text-mute" style="padding:10px; font-size:12.5px;">Không có khách nào tên "${cpEsc(cf.value)}" trong POS. Hãy thêm khách ở trang Khách hàng trước, rồi quay lại gắn.</div>`;
+    document.querySelectorAll(".tk-cpick").forEach(el => el.onclick = () => { sel.value = el.dataset.id; paint(); });
+  };
+  sel.innerHTML = `<option value="">— Bể của shop —</option>` + ALL_CUSTOMERS_TK.map(c => `<option value="${c.id}">${cpEsc(c.name)}</option>`).join("");
+  sel.value = t?.customer_id || "";
+  cf.value = ""; cf.oninput = paint; paint();
   document.getElementById("tk_notes").value = t?.notes || "";
   document.getElementById("tk_exempt").checked = !!t?.care_exempt;
   document.getElementById("tankModal").classList.add("open");
