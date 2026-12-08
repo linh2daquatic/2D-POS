@@ -22,10 +22,11 @@ async function openCareStatement(opt) {
     const tankIds = tanks.map(t => t.id), tankName = id => (tanks.find(t => t.id === id) || {}).name || "";
     let pays = [];
     if (tankIds.length) { const p = await sb.from("tank_care_payments").select("*").in("tank_id", tankIds).order("paid_on"); pays = p.data || []; }
-    let orders = [], manual = [];
+    let orders = [], manual = [], extras = [];
+    if (tankIds.length) { const x = await sb.from("tank_extra_items").select("*").in("tank_id", tankIds).eq("status", "unpaid").order("item_date"); extras = x.error ? [] : (x.data || []); }
     if (cid) {
       const o = await sb.from("orders").select("id, order_code, created_at, total_amount, paid_amount, status").eq("customer_id", cid).eq("status", "completed").order("created_at");
-      orders = o.data || [];
+      orders = (o.data || []).filter(x => Number(x.total_amount) - Number(x.paid_amount) > 0.5);   // chỉ đơn còn nợ
       if (orders.length) {
         const ids = orders.map(x => x.id); const items = [];
         for (let i = 0; i < ids.length; i += 100) {
@@ -35,12 +36,23 @@ async function openCareStatement(opt) {
       }
       const m = await sb.from("customer_debts").select("amount, paid_amount, note, debt_date").eq("customer_id", cid); manual = m.error ? [] : (m.data || []);
     }
-    const careTotal = pays.reduce((s, p) => s + Number(p.amount || 0), 0);
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const overdue = tanks.map(t => {
+      if (!t.care_paid_until || !(Number(t.care_fee) > 0)) return null;
+      const u = new Date(t.care_paid_until + "T00:00:00"); if (u >= today) return null;
+      let months = (today.getFullYear() - u.getFullYear()) * 12 + (today.getMonth() - u.getMonth()); if (today.getDate() < u.getDate()) months--;
+      if (months < 1) return null;
+      return { t, months, amount: months * Number(t.care_fee), from: t.care_paid_until };
+    }).filter(Boolean);
+    pays = [];
+    const careTotal = overdue.reduce((s, x) => s + x.amount, 0);
     const goodsTotal = orders.reduce((s, o) => s + Number(o.total_amount || 0), 0);
     const goodsPaid = orders.reduce((s, o) => s + Number(o.paid_amount || 0), 0);
     const manualDebt = manual.reduce((s, m) => s + Math.max(Number(m.amount || 0) - Number(m.paid_amount || 0), 0), 0);
-    const debt = Math.max(goodsTotal - goodsPaid, 0) + manualDebt;
-    const careRows = pays.map(p => `<tr><td>${_stDate(p.paid_on)}</td><td>${tanks.length > 1 ? _stEsc(tankName(p.tank_id)) + " · " : ""}Chăm sóc ${p.months ? p.months + " tháng" : ""}${p.paid_until ? " (đến " + _stDate(p.paid_until) + ")" : ""}${p.note ? " · " + _stEsc(p.note) : ""}</td><td class="r">${_stMoney(p.amount)}</td></tr>`).join("");
+    const extraTotal = extras.reduce((s, x) => s + Number(x.amount || 0), 0);
+    const debt = Math.max(goodsTotal - goodsPaid, 0) + manualDebt + careTotal + extraTotal;
+    const extraRows = extras.map(x => `<tr><td>${_stDate(x.item_date)}</td><td>${_stEsc(x.name)}${tanks.length > 1 ? " · " + _stEsc(tankName(x.tank_id)) : ""}${x.note ? " · " + _stEsc(x.note) : ""}</td><td class="r">${x.qty}</td><td class="r">${_stMoney(Number(x.amount) / (Number(x.qty) || 1))}</td><td class="r">${_stMoney(x.amount)}</td></tr>`).join("");
+    const careRows = overdue.map(x => `<tr><td>${_stDate(x.from)}</td><td>${_stEsc(x.t.name)} · chăm sóc ${x.months} tháng chưa thanh toán (${_stMoney(x.t.care_fee)}/tháng)</td><td class="r">${_stMoney(x.amount)}</td></tr>`).join("");
     const goodsRows = orders.map(o => {
       const lines = (o.items || []).map(it => `<tr><td>${_stDate(o.created_at)}</td><td>${_stEsc(it.products?.name || "")}</td><td class="r">${it.quantity}${it.products?.unit ? " " + _stEsc(it.products.unit) : ""}</td><td class="r">${_stMoney(it.unit_price)}</td><td class="r">${_stMoney(Number(it.quantity) * Number(it.unit_price))}</td></tr>`).join("");
       const left = Number(o.total_amount) - Number(o.paid_amount);
@@ -56,12 +68,12 @@ tr.sub td{background:#fafbfc;-webkit-print-color-adjust:exact;print-color-adjust
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Sao kê ${_stEsc(cust?.name || "")}</title><style>${css}</style></head><body><div class="pg">
 <div class="top"><div><h1>${_stEsc(C.name)}</h1><div>${_stEsc(C.address || "")}</div><div>Hotline: ${(C.hotlines || []).join(" - ")}${C.website ? " · " + _stEsc(C.website) : ""}</div></div><div style="text-align:right"><b style="font-size:15px">PHIẾU SAO KÊ</b><div>Ngày ${_stDate(new Date())}</div></div></div>
 <div style="margin-top:10px"><b>Khách hàng: ${_stEsc(cust?.name || "—")}</b>${cust?.phone ? " · " + _stEsc(cust.phone) : ""}${cust?.address ? "<div>" + _stEsc(cust.address) + "</div>" : ""}${tanks.length ? "<div>Bể chăm sóc: " + tanks.map(t => _stEsc(t.name)).join(", ") + "</div>" : ""}</div>
-<div class="sec"><span>A. Phí chăm sóc bể</span><span>${_stMoney(careTotal)}</span></div>
-<table><tr><th style="width:80px">Ngày</th><th>Hạng mục</th><th class="r" style="width:110px">Số tiền</th></tr>${careRows || `<tr><td colspan="3" style="color:#94a3b8">Chưa có lần thu phí chăm sóc nào.</td></tr>`}</table>
-<div class="sec"><span>B. Hàng hoá, sinh vật đã cung cấp</span><span>${_stMoney(goodsTotal)}</span></div>
-<table><tr><th style="width:80px">Ngày</th><th>Sản phẩm</th><th class="r" style="width:70px">SL</th><th class="r" style="width:95px">Đơn giá</th><th class="r" style="width:105px">Thành tiền</th></tr>${goodsRows || `<tr><td colspan="5" style="color:#94a3b8">Chưa có đơn hàng.</td></tr>`}${manualRows}</table>
+<div class="sec"><span>A. Phí chăm sóc chưa thanh toán</span><span>${_stMoney(careTotal)}</span></div>
+<table><tr><th style="width:80px">Ngày</th><th>Hạng mục</th><th class="r" style="width:110px">Số tiền</th></tr>${careRows || `<tr><td colspan="3" style="color:#94a3b8">Không có phí chăm sóc quá hạn.</td></tr>`}</table>
+<div class="sec"><span>B. Hàng hoá, sinh vật, hạng mục chưa thanh toán</span><span>${_stMoney(goodsTotal + extraTotal)}</span></div>
+<table><tr><th style="width:80px">Ngày</th><th>Sản phẩm</th><th class="r" style="width:70px">SL</th><th class="r" style="width:95px">Đơn giá</th><th class="r" style="width:105px">Thành tiền</th></tr>${goodsRows || (extraRows ? "" : `<tr><td colspan="5" style="color:#94a3b8">Không có đơn còn nợ.</td></tr>`)}${extraRows}${manualRows}</table>
 <div class="sec"><span>C. Tổng kết</span><span></span></div>
-<div class="tot"><div><span>Phí chăm sóc đã thu</span><span>${_stMoney(careTotal)}</span></div><div><span>Hàng hoá đã cung cấp</span><span>${_stMoney(goodsTotal)}</span></div><div><span>Đã thanh toán (hàng hoá)</span><span>${_stMoney(goodsPaid)}</span></div>${manualDebt ? `<div><span>Nợ ghi tay</span><span>${_stMoney(manualDebt)}</span></div>` : ""}<div style="font-size:15px;font-weight:700;margin-top:4px"><span>CÒN NỢ</span><span class="${debt > 0 ? "red" : ""}">${_stMoney(debt)}</span></div></div>
+<div class="tot"><div><span>Phí chăm sóc chưa thanh toán</span><span>${_stMoney(careTotal)}</span></div><div><span>Hàng hoá chưa thanh toán (đã trừ phần trả trước)</span><span>${_stMoney(Math.max(goodsTotal - goodsPaid, 0))}</span></div>${extraTotal ? `<div><span>Hạng mục ngoài đơn hàng chưa thanh toán</span><span>${_stMoney(extraTotal)}</span></div>` : ""}${manualDebt ? `<div><span>Nợ ghi tay</span><span>${_stMoney(manualDebt)}</span></div>` : ""}<div style="font-size:15px;font-weight:700;margin-top:4px"><span>CẦN THANH TOÁN</span><span class="${debt > 0 ? "red" : ""}">${_stMoney(debt)}</span></div></div>
 <div class="foot">Cảm ơn quý khách đã tin tưởng 2D Aquatic.</div></div><script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>`;
     w.document.open(); w.document.write(html); w.document.close();
   } catch (e) { w.close(); alert("Không tạo được phiếu: " + (e.message || e)); }
