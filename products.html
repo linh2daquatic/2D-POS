@@ -64,6 +64,39 @@
   gap: 10px;
   margin-top: 12px;
 }
+/* Tab Nhập hàng chia 2 bên (giống màn bán hàng): trái chọn hàng, phải phiếu nhập; mỗi bên cuộn riêng */
+.rc-layout { display:grid; grid-template-columns: 1fr 420px; gap:20px; align-items:start; }
+.rc-col-left, .rc-col-right { position:sticky; top:78px; max-height:calc(100vh - 92px); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+.rc-sheet-head, #rcCartBar, #rcBackdrop { display:none; }
+.rc-sticky-filter { position:sticky; top:0; z-index:20; background:#fff; margin:-18px -20px 10px; padding:14px 20px 8px; border-bottom:1px solid var(--border); border-radius:12px 12px 0 0; }
+.rc-sticky-filter .chip-row { gap:5px; margin-bottom:0; }
+.rc-sticky-filter .chip { padding:5px 11px; font-size:12.5px; }
+.rc-item { border-top:1px solid #eef2f6; padding:8px 0; }
+.rc-item .rn { display:flex; justify-content:space-between; gap:8px; font-weight:600; font-size:13px; }
+.rc-item .rr { display:grid; grid-template-columns: 1fr 1.5fr auto; gap:8px; align-items:end; margin-top:5px; }
+.rc-item .rr label { font-size:10.5px; color:var(--text-mute); display:block; margin-bottom:2px; }
+.rc-item .rr > div { min-width:0; }
+.rc-item .rr input { width:100%; min-width:0; box-sizing:border-box; padding:7px 8px; }
+.rc-item .rsub { text-align:right; font-weight:700; font-size:13px; padding-bottom:7px; white-space:nowrap; }
+@media (max-width: 1000px) {
+  .rc-sticky-filter { top:58px; margin:-18px -14px 10px; padding:10px 14px 7px; }
+  .rc-layout { grid-template-columns:1fr; }
+  .rc-col-left { position:static; max-height:none; overflow:visible; padding-bottom:88px; }
+  .rc-col-right { position:fixed; left:0; right:0; bottom:0; top:auto; height:86vh; max-height:86vh; z-index:1000; background:#f6f7fb; border-radius:18px 18px 0 0; box-shadow:0 -10px 40px rgba(0,0,0,.35); transform:translateY(105%); transition:transform .25s ease; padding:0 10px 24px; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  body.rc-open .rc-col-right { transform:translateY(0); }
+  .rc-sheet-head { display:flex; position:sticky; top:0; z-index:2; background:#f6f7fb; padding:8px 4px; margin:0 -10px 6px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+  .rc-sheet-head .grab { width:100%; display:flex; justify-content:center; padding:2px 0 8px; }
+  .rc-sheet-head .grab i { width:44px; height:5px; background:#cbd5e1; border-radius:3px; }
+  .rc-sheet-head b { font-size:15px; margin-left:14px; }
+  .rc-sheet-head span.cl { margin-right:14px; padding:6px 12px; background:#e6ebf1; border-radius:9px; font-weight:600; font-size:13px; cursor:pointer; }
+  #rcBackdrop { position:fixed; inset:0; background:rgba(8,12,18,.5); z-index:999; opacity:0; pointer-events:none; transition:opacity .2s; }
+  body.rc-open #rcBackdrop { display:block; opacity:1; pointer-events:auto; }
+  #rcCartBar { position:fixed; left:10px; right:10px; bottom:10px; z-index:998; background:#0f172a; color:#fff; border-radius:14px; padding:11px 14px; justify-content:space-between; align-items:center; font-size:13.5px; box-shadow:0 6px 24px rgba(0,0,0,.35); cursor:pointer; display:none; }
+  body.rc-tab #rcCartBar { display:flex; }
+  #rcCartBar .go { background:#14b8a6; border-radius:9px; padding:7px 13px; font-weight:700; }
+  body.rc-open #rcCartBar { display:none; }
+}
+.rc-product-grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
 .rc-product-card {
   border: 1.5px solid var(--border); border-radius: 10px; padding: 12px;
   cursor: pointer; background: #fff; position: relative; transition: border-color .12s, transform .08s;
@@ -145,44 +178,53 @@ let RC_ACTIVE_CATEGORY = "";
     </div>
 
     <div id="receiveTab" style="display:none;">
-      <div class="panel">
-        <div class="panel-header"><h2>Ghi nhận nhập hàng</h2></div>
-        <div class="panel-body">
-          <div class="field"><label>Nhà cung cấp *</label>
-            <div class="autocomplete-wrap">
-              <input id="rc_supplierSearch" placeholder="Tìm nhà cung cấp...">
-              <div class="autocomplete-list" id="rc_supplierList"></div>
+      <div class="rc-layout">
+        <div class="panel rc-col-left">
+          <div class="panel-body">
+            <div class="rc-sticky-filter">
+              <input id="rc_productSearch" placeholder="🔍 Tìm sản phẩm theo tên hoặc SKU..." style="max-width:100%;">
+              <div class="chip-row" id="rc_categoryChips" style="margin-top:8px;"></div>
             </div>
+            <div class="rc-product-grid" id="rc_productGrid"></div>
           </div>
-          <div class="field" style="margin-top:14px;"><label>Thêm sản phẩm</label>
-            <input id="rc_productSearch" placeholder="🔍 Tìm sản phẩm theo tên hoặc SKU..." style="max-width:100%;">
-          </div>
-          <div class="chip-row" id="rc_categoryChips"></div>
-          <div class="rc-product-grid" id="rc_productGrid"></div>
-
-          <div id="rc_cartItems" style="margin-top:14px;"></div>
-          <p class="text-mute" style="font-size:11.5px;">Không biết giá vốn thì cứ để 0 hoặc để nguyên — Chủ cửa hàng có thể vào sửa lại phiếu sau.</p>
-
-          <div class="summary-row total"><span>Tổng tiền nhập</span><span id="rc_sumTotal">0₫</span></div>
-
-          <div style="margin-top:14px;">
-            <label style="display:block; font-size:12.5px; font-weight:600; color:var(--text-mute); margin-bottom:6px;">Đã thanh toán</label>
-            <div class="pay-quick-row" id="rc_payQuickRow">
-              <div class="pay-quick-btn cash active" id="rc_quickCashBtn">💵 Tiền mặt<br><span style="font-weight:400; font-size:11px;">(thanh toán đủ)</span></div>
-              <div class="pay-quick-btn transfer" id="rc_quickTransferBtn">🏦 Chuyển khoản<br><span style="font-weight:400; font-size:11px;">(thanh toán đủ)</span></div>
-            </div>
-            <span class="pay-custom-link" id="rc_toggleCustomPay">Trả một phần / chia 2 hình thức / ghi nợ →</span>
-            <div id="rc_customPayFields" style="display:none; max-width:420px;">
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px;">
-                <div class="field" style="margin-bottom:0;"><label>Tiền mặt</label><input id="rc_payCash" type="number" step="any" value="0"></div>
-                <div class="field" style="margin-bottom:0;"><label>Chuyển khoản</label><input id="rc_payTransfer" type="number" step="any" value="0"></div>
+        </div>
+        <div class="rc-col-right" id="rcColRight">
+          <div class="rc-sheet-head"><div class="grab"><i></i></div><b>Phiếu nhập</b><span class="cl" id="rcSheetClose">Đóng ✕</span></div>
+          <div class="panel">
+            <div class="panel-header"><h2>Phiếu nhập hàng</h2></div>
+            <div class="panel-body">
+              <div class="field"><label>Nhà cung cấp *</label>
+                <div class="autocomplete-wrap">
+                  <input id="rc_supplierSearch" placeholder="Tìm nhà cung cấp...">
+                  <div class="autocomplete-list" id="rc_supplierList"></div>
+                </div>
               </div>
-              <span class="pay-custom-link" id="rc_toggleQuickPay">← Quay lại thanh toán đủ</span>
+
+              <div id="rc_cartItems" style="margin-top:10px;"></div>
+              <p class="text-mute" style="font-size:11.5px;">Không biết giá vốn thì cứ để 0 hoặc để nguyên — Chủ cửa hàng có thể vào sửa lại phiếu sau.</p>
+
+              <div class="summary-row total"><span>Tổng tiền nhập</span><span id="rc_sumTotal">0₫</span></div>
+
+              <div style="margin-top:14px;">
+                <label style="display:block; font-size:12.5px; font-weight:600; color:var(--text-mute); margin-bottom:6px;">Đã thanh toán</label>
+                <div class="pay-quick-row" id="rc_payQuickRow">
+                  <div class="pay-quick-btn cash active" id="rc_quickCashBtn">💵 Tiền mặt<br><span style="font-weight:400; font-size:11px;">(thanh toán đủ)</span></div>
+                  <div class="pay-quick-btn transfer" id="rc_quickTransferBtn">🏦 Chuyển khoản<br><span style="font-weight:400; font-size:11px;">(thanh toán đủ)</span></div>
+                </div>
+                <span class="pay-custom-link" id="rc_toggleCustomPay">Trả một phần / chia 2 hình thức / ghi nợ →</span>
+                <div id="rc_customPayFields" style="display:none;">
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px;">
+                    <div class="field" style="margin-bottom:0;"><label>Tiền mặt</label><input id="rc_payCash" type="number" step="any" value="0"></div>
+                    <div class="field" style="margin-bottom:0;"><label>Chuyển khoản</label><input id="rc_payTransfer" type="number" step="any" value="0"></div>
+                  </div>
+                  <span class="pay-custom-link" id="rc_toggleQuickPay">← Quay lại thanh toán đủ</span>
+                </div>
+              </div>
+
+              <div class="summary-row total"><span>Còn nợ NCC</span><span id="rc_sumDebt">0₫</span></div>
+              <button class="btn btn-primary" id="rc_submitBtn" style="width:100%; justify-content:center; padding:12px; margin-top:14px;">Ghi nhận nhập hàng</button>
             </div>
           </div>
-
-          <div class="summary-row total"><span>Còn nợ NCC</span><span id="rc_sumDebt">0₫</span></div>
-          <button class="btn btn-primary" id="rc_submitBtn" style="width:100%; max-width:420px; justify-content:center; padding:12px; margin-top:14px;">Ghi nhận nhập hàng</button>
         </div>
       </div>
     </div>
@@ -405,6 +447,7 @@ function switchTab(tab) {
   document.querySelectorAll(".tab-btn").forEach(el => el.classList.toggle("active", el.dataset.tab === tab));
   document.getElementById("listTab").style.display = tab === "list" ? "block" : "none";
   document.getElementById("receiveTab").style.display = tab === "receive" ? "block" : "none";
+  document.body.classList.toggle("rc-tab", tab === "receive"); if (tab !== "receive") document.body.classList.remove("rc-open");
   document.getElementById("rcHistoryTab").style.display = tab === "rcHistory" ? "block" : "none";
   document.getElementById("countTab").style.display = tab === "count" ? "block" : "none";
   const missingCostTabEl = document.getElementById("missingCostTab");
@@ -946,6 +989,7 @@ async function loadSuppliersForReceive() {
 }
 
 function resetReceiveForm() {
+  document.body.classList.remove("rc-open");
   RC_SUPPLIER = null;
   RC_CART = [];
   RC_PAY_MODE = "quick";
@@ -1072,7 +1116,7 @@ function renderRcProductGrid(filter) {
 
   grid.innerHTML = list.map(p => {
     const inCart = RC_CART.find(i => i.product_id === p.id);
-    return `<div class="rc-product-card" data-id="${p.id}">
+    return `<div class="rc-product-card" data-id="${p.id}" style="${inCart ? "border-color:#0d9488; background:#f0fdfa;" : ""}">
       ${inCart ? `<div class="rc-in-cart-badge">${inCart.quantity}</div>` : ""}
       <div class="rpname">${p.name}</div>
       <div class="rpstock">Tồn: ${p.quantity} ${p.unit || ''}</div>
@@ -1105,24 +1149,21 @@ function renderReceiveCart() {
   const wrap = document.getElementById("rc_cartItems");
   if (!wrap) return;
   if (RC_CART.length === 0) {
-    wrap.innerHTML = `<div class="empty-state"><div class="icon">📦</div>Chưa có sản phẩm nào. Tìm và thêm sản phẩm nhập ở trên.</div>`;
+    wrap.innerHTML = `<div class="empty-state"><div class="icon">📦</div>Chưa có sản phẩm nào. Bấm sản phẩm bên trái để thêm vào phiếu.</div>`;
   } else {
-    wrap.innerHTML = `<table><thead><tr><th>Sản phẩm</th><th>SL nhập</th><th>Đơn giá nhập</th><th>Thành tiền</th><th></th></tr></thead><tbody>
-      ${RC_CART.map((item, idx) => `<tr>
-        <td>${item.name}</td>
-        <td><input type="number" min="1" value="${item.quantity}" data-idx="${idx}" data-field="quantity"></td>
-        <td><input type="number" min="0" value="${item.unit_cost}" data-idx="${idx}" data-field="unit_cost"></td>
-        <td>${formatVND(item.quantity * item.unit_cost)}</td>
-        <td><span class="rc-remove" data-idx="${idx}">✕</span></td>
-      </tr>`).join("")}
-    </tbody></table>`;
+    wrap.innerHTML = RC_CART.map((item, idx) => `<div class="rc-item">
+      <div class="rn"><span>${item.name}</span><span class="rc-remove" data-idx="${idx}" style="cursor:pointer; color:#c93c3c;">✕</span></div>
+      <div class="rr">
+        <div><label>SL nhập</label><input type="number" min="1" value="${item.quantity}" data-idx="${idx}" data-field="quantity"></div>
+        <div><label>Đơn giá nhập</label><input type="number" min="0" value="${item.unit_cost}" data-idx="${idx}" data-field="unit_cost"></div>
+        <div class="rsub" id="rc_sub_${idx}">${formatVND(item.quantity * item.unit_cost)}</div>
+      </div></div>`).join("");
 
     wrap.querySelectorAll("input[data-field]").forEach(el => {
       el.addEventListener("input", () => {
         const idx = Number(el.dataset.idx);
         RC_CART[idx][el.dataset.field] = Number(el.value || 0);
-        const row = el.closest("tr");
-        row.querySelector("td:nth-child(4)").textContent = formatVND(RC_CART[idx].quantity * RC_CART[idx].unit_cost);
+        const sub = document.getElementById("rc_sub_" + idx); if (sub) sub.textContent = formatVND(RC_CART[idx].quantity * RC_CART[idx].unit_cost);
         updateReceiveSummary();
       });
     });
@@ -1135,6 +1176,25 @@ function renderReceiveCart() {
     });
   }
   updateReceiveSummary();
+}
+
+/* Thanh phiếu nhập cố định phía dưới (điện thoại) */
+function ensureRcBar() {
+  if (document.getElementById("rcCartBar")) return;
+  const bar = document.createElement("div"); bar.id = "rcCartBar";
+  bar.innerHTML = `<span id="rcBarInfo">Phiếu nhập · 0 mặt hàng</span><span class="go" id="rcBarTotal">0₫ ▴</span>`;
+  const bd = document.createElement("div"); bd.id = "rcBackdrop";
+  document.body.appendChild(bd); document.body.appendChild(bar);
+  const open = () => document.body.classList.add("rc-open"), close = () => document.body.classList.remove("rc-open");
+  bar.addEventListener("click", open); bd.addEventListener("click", close);
+  document.getElementById("rcSheetClose").addEventListener("click", close);
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && document.body.classList.contains("rc-open") && !document.querySelector(".modal-overlay.open")) close(); });
+}
+function updateRcBar(total) {
+  ensureRcBar();
+  const n = RC_CART.length;
+  document.getElementById("rcBarInfo").textContent = "Phiếu nhập · " + n + " mặt hàng";
+  document.getElementById("rcBarTotal").textContent = formatVND(total) + " ▴";
 }
 
 function updateReceiveSummary() {
@@ -1151,6 +1211,7 @@ function updateReceiveSummary() {
   const debt = Math.max(total - paid, 0);
   document.getElementById("rc_sumTotal").textContent = formatVND(total);
   document.getElementById("rc_sumDebt").textContent = formatVND(debt);
+  updateRcBar(total);
 }
 
 async function submitReceive() {
