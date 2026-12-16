@@ -1316,6 +1316,81 @@ async function loadReceiveHistory() {
   });
 }
 
+/* ---------- Ghi nhận / sửa / xoá thanh toán ngay trong phiếu nhập ---------- */
+async function poRecomputePaid(poId) {
+  const r = await sb.from("supplier_payments").select("amount").eq("purchase_order_id", poId);
+  if (r.error) throw r.error;
+  const paid = (r.data || []).reduce((a, x) => a + Number(x.amount || 0), 0);
+  const u = await sb.from("purchase_orders").update({ paid_amount: paid }).eq("id", poId);
+  if (u.error) throw u.error;
+}
+/* tìm khoản chi tương ứng trong Quỹ (không có khoá liên kết nên khớp theo loại, hình thức, số tiền và mã phiếu) */
+async function poFindCashTx(poCode, p) {
+  const r = await sb.from("cash_transactions").select("id, category, note, amount, method").eq("type", "expense").eq("method", p.method).eq("amount", Number(p.amount)).in("category", ["Nhập hàng", "Trả nợ NCC"]).like("note", `%${poCode}%`);
+  return (!r.error && r.data && r.data.length) ? r.data[0] : null;
+}
+function openPOPayBox(payId) {
+  const box = document.getElementById("poPayBox"); if (!box) return;
+  const { po, payments, poId } = window.__PO_DETAIL__;
+  const p = payId ? payments.find(x => x.id === payId) : null;
+  const debt = Number(po.total_amount) - Number(po.paid_amount);
+  const f = "width:100%; padding:7px 9px; border:1px solid var(--border); border-radius:8px;";
+  box.style.display = "block";
+  box.innerHTML = p ? `<div style="font-size:12.5px; margin-bottom:6px;"><b>Sửa lần thanh toán</b> — ${formatDateTime(p.created_at)}</div>
+    <div style="display:flex; gap:8px;"><div style="flex:1;"><label style="font-size:11px;">Số tiền</label><input id="pp_amount" type="number" min="0" step="any" value="${Number(p.amount)}" style="${f}"></div>
+    <div style="flex:1;"><label style="font-size:11px;">Hình thức</label><select id="pp_method" style="${f}"><option value="cash" ${p.method === "cash" ? "selected" : ""}>Tiền mặt</option><option value="transfer" ${p.method === "transfer" ? "selected" : ""}>Chuyển khoản</option></select></div></div>
+    <div style="text-align:right; margin-top:8px;"><span class="btn btn-secondary btn-mini" id="pp_cancel">Huỷ</span> <span class="btn btn-primary btn-mini" id="pp_save">Lưu</span></div>`
+  : `<div style="font-size:12.5px; margin-bottom:6px;"><b>Ghi nhận thanh toán cho NCC</b>${debt > 0 ? " — còn nợ " + formatVND(debt) : " (phiếu đã trả đủ)"}</div>
+    <div style="display:flex; gap:8px;"><div style="flex:1;"><label style="font-size:11px;">Tiền mặt</label><input id="pp_cash" type="number" min="0" step="any" value="0" style="${f}"></div>
+    <div style="flex:1;"><label style="font-size:11px;">Chuyển khoản</label><input id="pp_transfer" type="number" min="0" step="any" value="${debt > 0 ? debt : 0}" style="${f}"></div></div>
+    <input id="pp_note" placeholder="Ghi chú (không bắt buộc)" style="${f} margin-top:6px;">
+    <div style="text-align:right; margin-top:8px;"><span class="btn btn-secondary btn-mini" id="pp_cancel">Huỷ</span> <span class="btn btn-primary btn-mini" id="pp_save">Lưu</span></div>`;
+  document.getElementById("pp_cancel").onclick = () => { box.style.display = "none"; };
+  document.getElementById("pp_save").onclick = async () => {
+    const btn = document.getElementById("pp_save"); btn.style.pointerEvents = "none";
+    try {
+      if (p) {
+        const amount = Number(document.getElementById("pp_amount").value) || 0, method = document.getElementById("pp_method").value;
+        if (amount <= 0) { alert("Nhập số tiền lớn hơn 0 (muốn bỏ lần này thì bấm ✕ để xoá)."); btn.style.pointerEvents = ""; return; }
+        const others = payments.filter(x => x.id !== p.id).reduce((a, x) => a + Number(x.amount), 0);
+        if (others + amount > Number(po.total_amount) + 0.5) { alert("Tổng đã trả sẽ vượt tổng tiền phiếu (" + formatVND(po.total_amount) + "). Kiểm tra lại."); btn.style.pointerEvents = ""; return; }
+        if (amount === Number(p.amount) && method === p.method) { box.style.display = "none"; return; }
+        const tx = await poFindCashTx(po.po_code, p);
+        if (!tx && !confirm("Không tìm thấy khoản chi tương ứng trong Quỹ để sửa theo. Vẫn sửa trên phiếu nhập (Quỹ giữ nguyên, bạn tự chỉnh Quỹ nếu cần)?")) { btn.style.pointerEvents = ""; return; }
+        const u = await sb.from("supplier_payments").update({ amount, method }).eq("id", p.id); if (u.error) throw u.error;
+        if (tx) { const t = await sb.from("cash_transactions").update({ amount, method }).eq("id", tx.id); if (t.error) throw t.error; }
+        await poRecomputePaid(poId);
+      } else {
+        const cash = Number(document.getElementById("pp_cash").value) || 0, transfer = Number(document.getElementById("pp_transfer").value) || 0, note = document.getElementById("pp_note").value.trim();
+        if (cash + transfer <= 0) { alert("Nhập số tiền thanh toán."); btn.style.pointerEvents = ""; return; }
+        if (cash + transfer > debt + 0.5) { alert("Số tiền vượt quá số còn nợ (" + formatVND(debt) + ")."); btn.style.pointerEvents = ""; return; }
+        const supId = po.supplier_id;
+        for (const [m, a, label] of [["cash", cash, "tiền mặt"], ["transfer", transfer, "chuyển khoản"]]) {
+          if (a <= 0) continue;
+          const ins = await sb.from("supplier_payments").insert({ supplier_id: supId, purchase_order_id: poId, amount: a, method: m, note: note || null, created_by: CURRENT_PROFILE.id }); if (ins.error) throw ins.error;
+          const tx = await sb.from("cash_transactions").insert({ type: "expense", method: m, category: "Trả nợ NCC", amount: a, note: `Trả nợ ${label} NCC ${po.suppliers?.name || ""} đơn ${po.po_code}`, created_by: CURRENT_PROFILE.id }); if (tx.error) throw tx.error;
+        }
+        await poRecomputePaid(poId);
+      }
+      await showPODetail(poId); loadReceiveHistory();
+    } catch (e) { alert("Lỗi: " + (e.message || e)); btn.style.pointerEvents = ""; }
+  };
+}
+async function deletePOPayment(payId) {
+  const { po, payments, poId } = window.__PO_DETAIL__;
+  const p = payments.find(x => x.id === payId); if (!p) return;
+  if (!confirm(`Xoá lần thanh toán ${formatVND(p.amount)} (${p.method === "cash" ? "tiền mặt" : "chuyển khoản"})?\nPhiếu sẽ tăng công nợ tương ứng.`)) return;
+  try {
+    const tx = await poFindCashTx(po.po_code, p);
+    let delTx = false;
+    if (tx) delTx = confirm("Có khoản chi tương ứng trong Quỹ.\nOK = xoá cả khoản chi đó trong Quỹ\nHuỷ = giữ lại Quỹ, chỉ xoá trên phiếu");
+    const d = await sb.from("supplier_payments").delete().eq("id", p.id); if (d.error) throw d.error;
+    if (tx && delTx) { const t = await sb.from("cash_transactions").delete().eq("id", tx.id); if (t.error) throw t.error; }
+    await poRecomputePaid(poId);
+    await showPODetail(poId); loadReceiveHistory();
+  } catch (e) { alert("Lỗi: " + (e.message || e)); }
+}
+
 /* Đổi nhà cung cấp của phiếu nhập (VD nhân viên nhập tạm NCC để bán trước): công nợ NCC và lịch sử thanh toán chuyển theo */
 async function openChangeSupplier(po) {
   const box = document.getElementById("poChangeSupBox"); if (!box) return;
@@ -1372,8 +1447,9 @@ async function showPODetail(poId) {
 
   const { data: payments } = await sb
     .from("supplier_payments")
-    .select("amount, method")
-    .eq("purchase_order_id", poId);
+    .select("id, amount, method, note, created_at")
+    .eq("purchase_order_id", poId)
+    .order("created_at", { ascending: true });
 
   if (error || !po) { body.innerHTML = `<div class="empty-state">Không tải được phiếu nhập.</div>`; return; }
 
@@ -1432,12 +1508,22 @@ function renderPODetailBody() {
       <div class="summary-row"><span>Tổng tiền${PO_EDIT_MODE ? ' (đang sửa)' : ''}</span><span id="poLiveTotal">${formatVND(PO_EDIT_MODE ? liveTotal : po.total_amount)}</span></div>
       ${cashPaid > 0 ? `<div class="summary-row"><span>💵 Đã trả tiền mặt</span><span>${formatVND(cashPaid)}</span></div>` : ""}
       ${transferPaid > 0 ? `<div class="summary-row"><span>🏦 Đã trả chuyển khoản</span><span>${formatVND(transferPaid)}</span></div>` : ""}
+      ${isOwner && !PO_EDIT_MODE ? `<div style="margin-top:8px; border-top:1px dashed var(--border); padding-top:8px;">
+        <div class="flex" style="justify-content:space-between; align-items:center;"><strong style="font-size:13px;">Lịch sử thanh toán</strong><span class="btn btn-primary btn-mini" id="poAddPayBtn">+ Ghi nhận thanh toán</span></div>
+        ${payments.length ? payments.map(p => `<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; font-size:12.5px; padding:5px 0; border-bottom:1px dashed #eef2f6;">
+          <span>${formatDateTime(p.created_at)} · ${p.method === "cash" ? "💵 Tiền mặt" : "🏦 Chuyển khoản"}${p.note ? " · <i>" + String(p.note).replace(/</g, "&lt;") + "</i>" : ""}</span>
+          <span style="white-space:nowrap;"><b>${formatVND(p.amount)}</b> <span class="po-pay-edit" data-id="${p.id}" style="cursor:pointer; color:#0d9488;" title="Sửa">✎</span> <span class="po-pay-del" data-id="${p.id}" style="cursor:pointer; color:#c93c3c;" title="Xoá">✕</span></span></div>`).join("") : `<div class="text-mute" style="font-size:12px; padding:6px 0;">Chưa có lần thanh toán nào.</div>`}
+        <div id="poPayBox" style="display:none; background:#f6f7fb; border:1px solid var(--border); border-radius:10px; padding:10px; margin-top:8px;"></div>
+      </div>` : ""}
       ${!PO_EDIT_MODE ? `<div class="summary-row total"><span>${debt > 0 ? 'Còn nợ' : 'Trạng thái'}</span><span>${debt > 0 ? formatVND(debt) : 'Đã thanh toán đủ'}</span></div>` : ""}
     </div>
 
     ${PO_EDIT_MODE ? `<button class="btn btn-primary" id="poSaveEditBtn" style="width:100%; justify-content:center; padding:11px; margin-top:14px;">💾 Lưu thay đổi</button>` : ""}
   `;
 
+  const addPay = document.getElementById("poAddPayBtn"); if (addPay) addPay.addEventListener("click", () => openPOPayBox(null));
+  body.querySelectorAll(".po-pay-edit").forEach(el => el.addEventListener("click", () => openPOPayBox(el.dataset.id)));
+  body.querySelectorAll(".po-pay-del").forEach(el => el.addEventListener("click", () => deletePOPayment(el.dataset.id)));
   const chSup = document.getElementById("poChangeSupBtn");
   if (chSup) chSup.addEventListener("click", () => openChangeSupplier(po));
   const editBtn = document.getElementById("poEditBtn");
