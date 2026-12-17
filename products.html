@@ -30,6 +30,7 @@
 .autocomplete-wrap { position:relative; max-width:420px; }
 .autocomplete-list { position:absolute; top:100%; left:0; right:0; background:#fff; border:1px solid var(--border); border-radius:8px; max-height:220px; overflow-y:auto; box-shadow:var(--shadow); z-index:10; margin-top:4px; display:none; }
 .autocomplete-list.open { display:block; }
+#rc_supplierList { max-height: 340px; }
 .autocomplete-item { padding:10px 12px; cursor:pointer; font-size:13.5px; border-bottom:1px solid var(--border); }
 .autocomplete-item:last-child { border-bottom:none; }
 .autocomplete-item:hover { background:#f8fafc; }
@@ -1073,7 +1074,7 @@ function renderRcSupplierList(filter) {
   if (matches.length === 0) {
     list.innerHTML = `<div class="autocomplete-item text-mute">Chưa có nhà cung cấp. Vào mục Nhà cung cấp để thêm.</div>`;
   } else {
-    list.innerHTML = matches.slice(0, 8).map(s => `<div class="autocomplete-item" data-id="${s.id}">${s.name} <span class="sub">${s.phone || ''}</span></div>`).join("");
+    list.innerHTML = matches.map(s => `<div class="autocomplete-item" data-id="${s.id}">${s.name} <span class="sub">${s.phone || ''}</span></div>`).join("");
     list.querySelectorAll(".autocomplete-item[data-id]").forEach(el => {
       el.addEventListener("click", () => {
         RC_SUPPLIER = ALL_SUPPLIERS_RC.find(s => s.id === el.dataset.id);
