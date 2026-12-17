@@ -1422,6 +1422,7 @@ async function openChangeSupplier(po) {
 }
 
 let PO_EDIT_MODE = false;
+let PO_EDIT_SUPPLIER = null;
 let CURRENT_PO_ID = null;
 let CURRENT_PO_ORIGINAL_ITEMS = []; // bản gốc từ DB, dùng để tính chênh lệch khi lưu
 let CURRENT_PO_ITEMS = []; // bản đang chỉnh sửa trên màn hình
@@ -1474,7 +1475,7 @@ function renderPODetailBody() {
   const liveTotal = CURRENT_PO_ITEMS.reduce((s, i) => s + Number(i.quantity) * Number(i.unit_cost), 0);
 
   body.innerHTML = `
-    <div class="summary-row"><span>Nhà cung cấp</span><span>${po.suppliers?.name || '—'}${isOwner && !PO_EDIT_MODE ? ` <span class="btn btn-secondary btn-mini" id="poChangeSupBtn" style="margin-left:6px;">✎ Đổi nhà cung cấp</span>` : ""}</span></div>
+    <div class="summary-row"><span>Nhà cung cấp</span><span>${PO_EDIT_MODE ? `<select id="poEditSup" style="padding:6px 8px; border:1px solid var(--border); border-radius:8px; max-width:240px;">${ALL_SUPPLIERS_RC.map(x => `<option value="${x.id}" ${x.id === PO_EDIT_SUPPLIER ? "selected" : ""}>${x.name}${x.phone ? " · " + x.phone : ""}</option>`).join("")}</select>` : (po.suppliers?.name || '—')}${isOwner && !PO_EDIT_MODE ? ` <span class="btn btn-secondary btn-mini" id="poChangeSupBtn" style="margin-left:6px;">✎ Đổi nhà cung cấp</span>` : ""}</span></div>
     <div id="poChangeSupBox" style="display:none; background:#f6f7fb; border:1px solid var(--border); border-radius:10px; padding:10px; margin:6px 0;"></div>
     ${po.suppliers?.phone ? `<div class="summary-row"><span>SĐT</span><span>${po.suppliers.phone}</span></div>` : ""}
     <div class="summary-row"><span>Ngày giờ</span><span>${formatDateTime(po.created_at)}</span></div>
@@ -1528,7 +1529,8 @@ function renderPODetailBody() {
   const chSup = document.getElementById("poChangeSupBtn");
   if (chSup) chSup.addEventListener("click", () => openChangeSupplier(po));
   const editBtn = document.getElementById("poEditBtn");
-  if (editBtn) editBtn.addEventListener("click", () => { PO_EDIT_MODE = true; renderPODetailBody(); });
+  if (editBtn) editBtn.addEventListener("click", async () => { if (!ALL_SUPPLIERS_RC.length) await loadSuppliersForReceive(); PO_EDIT_SUPPLIER = po.supplier_id; PO_EDIT_MODE = true; renderPODetailBody(); });
+  const editSup = document.getElementById("poEditSup"); if (editSup) editSup.addEventListener("change", () => { PO_EDIT_SUPPLIER = editSup.value; });
   const deleteBtn = document.getElementById("poDeleteBtn");
   if (deleteBtn) deleteBtn.addEventListener("click", () => deletePurchaseOrder(po.po_code));
   const cancelEditBtn = document.getElementById("poCancelEditBtn");
@@ -1674,6 +1676,17 @@ async function savePOEdits() {
   // 4. Tính lại tổng tiền phiếu
   const newTotal = CURRENT_PO_ITEMS.reduce((s, i) => s + Number(i.quantity) * Number(i.unit_cost), 0);
   await sb.from("purchase_orders").update({ total_amount: newTotal }).eq("id", CURRENT_PO_ID);
+
+  // 5. Đổi nhà cung cấp (nếu có): phiếu + toàn bộ lịch sử thanh toán của phiếu chuyển sang NCC mới, công nợ tự theo
+  const oldSup = window.__PO_DETAIL__?.po?.supplier_id;
+  if (PO_EDIT_SUPPLIER && oldSup && PO_EDIT_SUPPLIER !== oldSup) {
+    const r1 = await sb.from("purchase_orders").update({ supplier_id: PO_EDIT_SUPPLIER }).eq("id", CURRENT_PO_ID);
+    if (r1.error) alert("Không đổi được nhà cung cấp: " + r1.error.message);
+    else {
+      const r2 = await sb.from("supplier_payments").update({ supplier_id: PO_EDIT_SUPPLIER }).eq("purchase_order_id", CURRENT_PO_ID);
+      if (r2.error) { await sb.from("purchase_orders").update({ supplier_id: oldSup }).eq("id", CURRENT_PO_ID); alert("Lỗi khi chuyển lịch sử thanh toán sang NCC mới (đã hoàn tác việc đổi NCC): " + r2.error.message); }
+    }
+  }
 
   btn.disabled = false; btn.textContent = "💾 Lưu thay đổi";
   await loadProducts();
