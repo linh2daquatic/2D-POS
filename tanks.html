@@ -1266,7 +1266,10 @@ async function renderTankFinance(opts) {
   const outIds = new Set(TANK_ASSETS.filter(x => !inT(x)).map(x => x.id));
   const outCount = TANK_ASSETS.filter(x => !inT(x)).length;
   const sum = arr => arr.filter(inT).reduce((s, x) => s + Number(x.cost || 0), 0);
-  const capHw = sum(hw), capLv = sum(lv), capFish = sum(fish), capCons = sum(cons), cap = capHw + capLv + capFish + capCons;
+  const capHw = sum(hw), capLv = sum(lv), capFish = sum(fish), capCons = sum(cons), cap = capHw + capLv + capFish + capCons;   // cap = TỔNG ĐÃ CHI (kể cả con đã chết/bán)
+  const aliveCost = arr => arr.filter(inT).filter(x => !x.status || x.status === "active").reduce((a, x) => a + Number(x.cost || 0), 0);
+  const curLv = aliveCost(lv), curFish = aliveCost(fish), curHw = capHw, curTotal = curLv + curFish + curHw;   // GIÁ TRỊ HIỆN TẠI: chỉ sinh vật còn nuôi + thiết bị (hoá chất đã dùng nên không tính)
+  const goneInfo = (arr, spent, cur) => { const n = arr.filter(inT).filter(x => x.status && x.status !== "active").length; return n ? "Đã chi " + formatVND(spent) + " · " + n + " con chết/bán" : "Đã chi " + formatVND(spent); };
   const FR_IN = TANK_FRAG_ROWS.filter(r => !(r.asset_id && outIds.has(r.asset_id)));
   const revenueOut = TANK_FRAG_ROWS.filter(r => r.asset_id && outIds.has(r.asset_id)).reduce((s, r) => s + Number(r.quantity) * Number(r.unit_price), 0);
   const revenue = FR_IN.reduce((s, r) => s + Number(r.quantity) * Number(r.unit_price), 0);
@@ -1363,8 +1366,8 @@ async function renderTankFinance(opts) {
       <div class="panel-header"><h2>💎 Giá trị bể</h2></div>
       <div class="panel-body">${originList}
         <div class="flex" style="gap:8px; flex-wrap:wrap;">
-          ${kpi("San hô", formatVND(capLv))}${kpi("Cá", formatVND(capFish))}${kpi("Thiết bị phần cứng", formatVND(capHw))}${kpi("Hoá chất tiêu hao", formatVND(capCons), null, cons.length ? "TB " + formatVND(Math.round(monthlyCons)) + " / tháng" : "")}
-          ${kpi("Tổng chi (vốn + duy trì)", formatVND(cap))}
+          ${kpi("San hô hiện tại", formatVND(curLv), null, goneInfo(lv, capLv))}${kpi("Cá hiện tại", formatVND(curFish), null, goneInfo(fish, capFish))}${kpi("Thiết bị phần cứng", formatVND(capHw))}${kpi("Hoá chất tiêu hao (đã chi)", formatVND(capCons), null, cons.length ? "TB " + formatVND(Math.round(monthlyCons)) + " / tháng" : "")}
+          ${kpi("Giá trị hiện tại", formatVND(curTotal), "#0e7490", "còn nuôi + thiết bị")}${kpi("Tổng đã chi (vốn + duy trì)", formatVND(cap), null, cap > curTotal ? "gồm " + formatVND(cap - curTotal) + " con đã chết/bán, hoá chất" : "")}
           ${kpi("Doanh thu frag đã bán", formatVND(revenue), "#16a34a", outCount ? "chỉ tính con trong bể" : "")}${outCount ? kpi("Frag từ con ngoài bể", formatVND(revenueOut), "#16a34a", outCount + " con · không tính vào hoà vốn") : ""}${kpi(net >= 0 ? "Lãi hiện tại" : "Còn phải thu hồi", formatVND(Math.abs(net)), net >= 0 ? "#16a34a" : "#c2410c")}
         </div>
         <div class="text-mute" style="font-size:12px; margin-top:10px;">Hoà vốn ${pct}% ${cap > 0 ? "" : "(chưa nhập chi phí)"}</div>
